@@ -60,7 +60,7 @@ GSM8K-200 + HumanEval within 1 pt of bf16, plus tok/s and nfe/block.
 
 Language: C++/CUDA runtime (no PyTorch at inference), Python only offline (convert, eval).
 
-## Engine weight format (v1, written by `tools/convert.py`, read by `src/engine.cu`)
+## Engine weight format (v1, written by `tools/convert.py`, read by `src/weights.cpp`)
 File: `b"FLUNGENG"`, u32 version=1, u32 header_len, header JSON (utf-8), zero pad to 4096; then tensor
 data, each at `data_start + offset`, offsets 256-aligned, `data_start = ceil((16 + header_len)/4096)*4096`.
 Header: `config` (d_model, depth, n_heads, vocab_size, embed_scale, rope_theta, time_embed_dim),

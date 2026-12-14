@@ -108,7 +108,8 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 
 | Path | Contents |
 |---|---|
-| `src/` | CUDA/C++ runtime: GEMMs (`gemm.cu`, `gemm_a8.cu`), attention, ops, sampler, engine, `main.cpp` (`flung_engine`) |
+| `src/` | Kernels (`gemm.cu`, `gemm_a8.cu`, `attn.cu`, `ops.cu`, `sampler.cu`), Ops (`flung_ops.*`), the FLUNG model and sampler loop (`engine.cu`), the engine-file loader (`weights.*`), `main.cpp` (`flung_engine`) |
+| `src/rt/` | Model-agnostic runtime: Op registry, init forward, graph regions, side streams, trace (see below) |
 | `tools/` | `convert.py` (checkpoint -> engine file), `check_convert.py`, `flung` (chat CLI) |
 | `tests/` | GEMM unit test, kernel parity, golden replay, benchmarks and profiling helpers |
 | `eval/` | GSM8K / HumanEval harness and recorded results, see [eval/README.md](eval/README.md) |
@@ -117,6 +118,17 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 | `recipes/` | Mixed-precision recipes |
 | `docs/` | Source of the project site (GitHub Pages) |
 | `sync.sh` | Remote build helper (see above) |
+
+## Engine structure
+
+The engine follows the design of [WeaveLayer](https://arxiv.org/abs/2612.03253) (sections 3.3 to 3.5), with the same kernels and bit-identical output to the previous hand-wired engine:
+
+- **The code is the IR.** `Engine::trunk` in `src/engine.cu` is FLUNG written as a flat sequence of `rt.op<T>(id, params...)(inputs...)` calls. Each Op in `src/flung_ops.h` wraps one kernel. It takes its parameters once and its tensors on every call, and it allocates its own output by name.
+- **Init by one forward.** The constructor runs every Op once, eagerly, at the largest block (128 rows) on dummy inputs. That builds the Ops and their buffers, creates the side stream and (with `FLUNG_AUTOTUNE=1`) autotunes split-K for each GEMM shape. `freeze()` then zeroes all state and fixes every address.
+- **Region markers.** `region_begin/region_end` wrap the trunk in two CUDA graphs, `clean` and `denoise`. Each is captured on first use and replayed after that. `fork/fork_end/wait` draws the arrival noise on a side stream while the forward runs.
+- **Trace.** `FLUNG_TRACE=file` writes the dataflow graph recorded on the init forward, one line per Op call (`l0.qkv  LinearW4A8  in=[act]  out=[c]`).
+
+Split-K autotuning reorders the fp32 sums, so it is off by default to keep output identical to the recorded evals.
 
 ## Testing and evaluation
 
@@ -128,6 +140,8 @@ tests/replay_golden.sh natalia_s64          # replay vs golden/<run> (teacher-fo
 tests/a8_gemm_check.sh                      # W4A8 GEMM vs reference + speed
 tests/long_context.sh 150 [--no-a8|--kv-fp8]  # needle in a ~3.8k-token prompt
 FLUNG_PROFILE=1 build/flung_engine out/flung8b.eng < ids.txt                              # per-op ms per forward
+FLUNG_TRACE=out/trace.txt build/flung_engine out/flung8b.eng --max-new 1 < ids.txt   # op graph of the init forward
+FLUNG_AUTOTUNE=1 build/flung_engine out/flung8b.eng < ids.txt                             # split-K picked per GEMM shape
 ```
 
 Test scripts pass extra args to `flung_engine`, so they run W4A8 unless given `--no-a8`. The task evals (GSM8K, HumanEval, 3 seeds, paired comparisons) are documented in [eval/README.md](eval/README.md); results are in [RESULTS.md](RESULTS.md).
