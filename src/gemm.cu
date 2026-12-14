@@ -28,7 +28,7 @@ struct Cfg {
   static constexpr int A_STAGE = BM * BK * 2;
   static constexpr int S_STAGE = BITS < 16 ? BN * 2 * 2 : 0;
   static constexpr int STAGE = A_STAGE + B_STAGE + S_STAGE;
-  static constexpr int STAGES = BITS == 16 ? 3 : 4;  // 99 KB smem limit on sm_89
+  static constexpr int STAGES = pipeline_stages(BITS == 16 ? 3 : 4, STAGE);
 };
 
 // B fragments (b01, b23) for 8 frags f = ks*4 + nf of one unit, from this lane's words.
@@ -65,6 +65,7 @@ __global__ void __launch_bounds__(THREADS, 1)
                 const half* __restrict__ Mn, float* __restrict__ C, int N, int K, int kt_per_split) {
   using G = Cfg<BITS>;
   constexpr int STAGES = G::STAGES;
+  static_assert(STAGES >= 2, "smem too small for a 2-stage pipeline");
   extern __shared__ __align__(16) uint8_t smem[];
   const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
   const int wm = warp / WARPS_N, wn = warp % WARPS_N;

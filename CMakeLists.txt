@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
+# Default sm_89 (RTX 4060). Override e.g. -DCMAKE_CUDA_ARCHITECTURES=75 for a T4.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES 89)
+endif()
 project(flung LANGUAGES CXX CUDA)
-set(CMAKE_CUDA_ARCHITECTURES 89)
+# shortcut: assumes a single plain arch number like 75 or 89; multi-arch builds need per-arch smem sizing.
+if(CMAKE_CUDA_ARCHITECTURES LESS 80)
+  add_compile_definitions(FLUNG_SM75)
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CUDA_STANDARD 17)
 if(NOT CMAKE_BUILD_TYPE)

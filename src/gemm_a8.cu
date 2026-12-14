@@ -9,9 +9,11 @@
 
 namespace {
 
-constexpr int BM = 128, BN = 128, BK = 128, STAGES = 3, THREADS = 256, WARPS_N = 4;
+constexpr int BM = 128, BN = 128, BK = 128, THREADS = 256, WARPS_N = 4;
 constexpr int A_STAGE = BM * BK, B_STAGE = (BN / 32) * (BK / 32) * 512, S_STAGE = BN * 2 * 2;
 constexpr int STAGE = A_STAGE + B_STAGE + S_STAGE;
+constexpr int STAGES = pipeline_stages(3, STAGE);
+static_assert(STAGES >= 2);
 static_assert(BK == GROUP);
 
 // physical k offset (within 32) -> logical position kappa of the s8 fragment (kappa = 4*tq + j (+16))
@@ -47,10 +49,21 @@ __global__ void quant_act_kernel(const half* __restrict__ x, int K, int8_t* __re
 }
 
 __device__ __forceinline__ void imma16832(int (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
+#ifdef FLUNG_TURING  // m16n8k32 = rows {g, g+8} x k-halves {lo, hi} of m8n8k16
+#define IMMA8(c0, c1, ar, br)                                                                        \
+  asm volatile("mma.sync.aligned.m8n8k16.row.col.s32.s8.u8.s32 {%0,%1}, {%2}, {%3}, {%0,%1};\n" \
+               : "+r"(c0), "+r"(c1) : "r"(ar), "r"(br))
+  IMMA8(c[0], c[1], a[0], b0);
+  IMMA8(c[0], c[1], a[2], b1);
+  IMMA8(c[2], c[3], a[1], b0);
+  IMMA8(c[2], c[3], a[3], b1);
+#undef IMMA8
+#else
   asm volatile(
       "mma.sync.aligned.m16n8k32.row.col.s32.s8.u8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
       : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
       : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+#endif
 }
 
 __global__ void __launch_bounds__(THREADS, 1)

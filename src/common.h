@@ -23,6 +23,17 @@ constexpr int BLK = 128;      // tokens per block (= GEMM M)
 constexpr int GROUP = 128;    // quant group along K
 constexpr float LN_EPS = 1e-6f;
 
+// Opt-in shared memory per block: 99 KB on sm_89, 64 KB on sm_75 (CMake defines FLUNG_SM75).
+#ifdef FLUNG_SM75
+constexpr int SMEM_MAX = 64 * 1024;
+#else
+constexpr int SMEM_MAX = 99 * 1024;
+#endif
+// GEMM pipeline depth: `want` stages, fewer if they would not fit.
+constexpr int pipeline_stages(int want, int stage_bytes) {
+  return want * stage_bytes <= SMEM_MAX ? want : SMEM_MAX / stage_bytes;
+}
+
 // Packed linear (layout: see PLAN.md "Engine weight format").
 struct QLinear {
   int N = 0, K = 0, bits = 0;
