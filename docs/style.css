@@ -308,9 +308,30 @@ footer .wrap{max-width:none;background:var(--bg);border:1px solid var(--line);pa
 .arch .part:focus-visible .bx,.arch .part:hover .bx{stroke-width:3}
 .tour-svg .arch .part{cursor:default}
 .tour-svg .arch.on .part{opacity:.28}
-.tour-svg .arch .part.hot,.tour-svg .arch .part.keep{opacity:1}
+.tour-svg .arch .part.hot,.tour-svg .arch .part.keep,.tour-svg .arch .part.math{opacity:1}
+.arch .part.math .bx{fill:#fff;stroke:#8a8a8a;stroke-dasharray:4 3}.arch .part.math text{fill:#555}
+.tkey{margin:.6rem 0 0;color:var(--ink)}.tkey[hidden]{display:none}
+.tkey .k4{background:var(--teal-s);border:2px solid var(--teal)}.tkey .k8{background:var(--amber-s);border:2px solid var(--amber)}.tkey .km{background:#fff;border:1.5px dashed #8a8a8a}
 .arch .part.hot .bx{fill:var(--teal-s);stroke:var(--teal);stroke-width:3}
 .arch .part.keep .bx{fill:var(--amber-s);stroke:var(--amber);stroke-width:3}
+/* GPTQ picture */
+.gqw{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:1px;background:var(--line);border:1px solid var(--field);margin:.6rem 0}
+.gq{display:block;width:100%;height:auto;background:#fff}
+.gq text{font:12.5px var(--sans);fill:var(--ink)}.gq .b{font-weight:700}.gq .hd{font-weight:700;font-size:17px}.gq .m{font-size:12px;fill:var(--mut)}.gq .w{fill:#fff;font-weight:700}
+.gq .ax,.gq .tk{stroke:var(--mut);stroke-width:1.5;fill:none}
+.gq .or{fill:#fff;stroke:var(--mut);stroke-width:2}.gq .nr{fill:#fff;stroke:#0046D5;stroke-width:2}.gq .nu{stroke:#0046D5;stroke-width:2.5;fill:none}.gq marker path{fill:#0046D5}
+.gq .rd,.gq .sm{fill:var(--teal)}.gq .er{stroke:var(--coral);stroke-width:5;fill:none}.gq .gap{fill:var(--coral)}.gq .tg{stroke:var(--ink);stroke-width:2;stroke-dasharray:4 3;fill:none}
+.gqk{color:var(--ink);margin:.4rem 0 .8rem}.gqk i{border-radius:50%}.gqk .o{background:#fff;border:2px solid var(--mut)}.gqk .n{background:#fff;border:2px solid #0046D5}.gqk .r{background:var(--teal);border:0}.gqk .e{background:var(--coral);border:0;border-radius:0;height:5px;vertical-align:3px}
+.gqs{margin:.8rem 0 1rem}.gqs .lb{font-size:.88rem;margin:.4rem 0 .15rem}.gqs .br{display:flex;align-items:center;gap:2px;height:28px;font-size:.8rem}
+.gqs i{font-style:normal;font-weight:700;color:#fff;height:100%;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;border-radius:3px;flex:none}
+.gqs .b16{background:#5f5f57}.gqs .b4{background:var(--teal)}.gqs .bs{background:var(--amber)}.gqs span{margin-left:.4rem}
+/* names decoder: per-token vs per-group */
+.dq{display:grid;grid-template-columns:minmax(6.5rem,1.6fr) repeat(8,minmax(0,1fr));gap:4px;margin:.8rem 0 .4rem;align-items:center;font-size:.85rem}
+.dq .dg{grid-column:span 4;text-align:center;color:var(--mut);border-bottom:2px solid var(--field)}.dq .g2{margin-left:8px}
+.dq .dc{background:#fff;border:1px solid var(--field);text-align:center;padding:.4rem 0;font-family:var(--mono)}
+.dq .ok,.dqk .ok{background:var(--teal-s);border-color:var(--teal)}.dq .bad,.dqk .bad{background:var(--coral-s);border-color:var(--coral)}.dq .bad{border-style:dashed;border-width:1.5px}
+.dqk{color:var(--ink)}.dul{margin:.5rem 0;padding-left:1.2rem}.dul li{margin:.3rem 0}
+@media (max-width:600px){.dq{grid-template-columns:repeat(8,minmax(0,1fr));font-size:.8rem}.dq .dl{grid-column:1/-1;margin-top:.3rem}.dq .dl:empty{display:none}}
 .tctl{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.6rem 0}
 .tstep{font:700 .85rem var(--mono);color:var(--mut);margin-left:.3rem}
 .ttitle{font:700 1.02rem var(--serif);color:#1c3f94;margin:.6rem 0 .2rem}
@@ -326,6 +347,7 @@ footer .wrap{max-width:none;background:var(--bg);border:1px solid var(--line);pa
 }
 [data-look=paper] .archbox{border-color:#e3e3e3;border-radius:6px}
 [data-look=paper] .arch .bx{fill:#f7f7f7;stroke:#999}
+[data-look=paper] .arch .part.math .bx{fill:#fff;stroke:#8a8a8a}
 [data-look=paper] .arch .bx.dec{fill:#fff}
 [data-look=paper] .arch .bx.ok{fill:var(--teal-s);stroke:var(--teal)}
 [data-look=paper] .arch .part.hot .bx{fill:var(--teal-s);stroke:var(--teal)}
