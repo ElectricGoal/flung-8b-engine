@@ -135,6 +135,12 @@ of 128 (`FLUNG_A8_MASK`, default 15). The head stays W8.
 - Golden parity was not re-run for this version.
 - The noise generator now clamps its uniforms below 1. This changes the noise slightly for some seeds (seen with 7 and
   1974, not 1973), so replies for those seeds can differ from older builds.
+- The input projection now follows the fp16-accumulate default like the other GEMMs (before: always fp32). Its unit-check
+  error goes from 6.4e-4 to 7.8e-4 and its time from 0.37 to 0.24 ms per forward. This can change replies with `--no-a8`
+  too (2 of 4 test prompts, seed 1973); `--acc32` restores fp32. `--no-a8` has no task eval on this build.
+- When more than 2048 tokens fall in the histogram bin at the top-p cutoff, the sampler now keeps that whole bin. Before,
+  it kept a subset that depended on thread order. This changes replies at very high temperature (seen at 20). At the
+  default 0.3 the overflow fallback was never used in the 1092 eval replies.
 
 ## W4A8, per-token activations (earlier build)
 Everything in this section was measured with one activation scale per token. Trunk qkv, proj and mlp0 ran int8; mlp2
@@ -173,6 +179,8 @@ ms/forward drops 25-30%. tok/s per prompt is dominated by when the stable-argmax
 any numeric change (one seed here). Judge tok/s over many prompts and seeds, not this table.
 
 ## Context and VRAM
+Measured on builds before per-group W4A8 and not repeated since. Peak VRAM in the task evals is unchanged (6978 MB).
+
 "VRAM used" is device-wide (`cudaMemGetInfo`), measured with no other GPU process running.
 
 | KV | ctx 4096 | ctx 8192 | ctx 12288 |
