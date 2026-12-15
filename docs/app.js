@@ -144,7 +144,8 @@
     barChart(c, [
       { label: 'W4 RTN', vals: [97.8] },
       { label: 'W4A8 per-token (earlier default)', vals: [98.47] },
-      { label: 'W4 GPTQ', vals: [98.6] },
+      { label: 'W4A8 per-group (default)', vals: [98.54] },
+      { label: 'W4 GPTQ, fp16 activations', vals: [98.6] },
       { label: 'W8 trunk + fp8 KV', vals: [99.54] },
       { label: 'W8 trunk (control)', vals: [99.75] }
     ], { min: 96, max: 100, unit: '%', cls: ['a'], ticks: [[96, '96% (axis starts here)'], [97, ''], [98, '98%'], [99, ''], [100, '100%']],

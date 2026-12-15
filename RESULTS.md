@@ -22,7 +22,8 @@ Golden free run: 44 forwards per block.
 | engine | teacher-forced argmax agreement | free replay forwards/block |
 |---|---|---|
 | W4 RTN | 97.8% (s64), 96.5% (s32) | 18-20 |
-| W4 GPTQ (default) | 98.6% (s64), 97.6% (s32) | 39 |
+| W4 GPTQ, fp16 activations (`--no-a8`) | 98.6% (s64), 97.6% (s32) | 39 |
+| W4A8 GPTQ, per-group (default) | 98.54% (s64), 97.49% (s32) | 31 (s64) |
 | W8 trunk (control, needs `--ctx 256`) | 99.75% (s64) | 44, block ids 128/128 identical to golden |
 | W8 trunk + `--kv-fp8` | 99.54% | 44 |
 
@@ -132,7 +133,22 @@ of 128 (`FLUNG_A8_MASK`, default 15). The head stays W8.
 - ms/forward, graphed, gsm8k0, stop rule off, median of 5 alternating runs: 39.2 (previous build 45.7, `--no-a8` 60.4).
 - Profile per forward (ungraphed): 35.0 ms (previous build 39.0, `--no-a8` 56.7).
   mlp0 10.3, qkv 5.6, mlp2 5.0, head 3.8, sampler 3.1, proj 2.6.
-- Golden parity was not re-run for this version.
+- Teacher-forced argmax agreement with the bf16 goldens, old and new build run on the same engine file:
+
+  | golden run | steps | per-token (earlier) | per-group (default) | `--no-a8` |
+  |---|---|---|---|---|
+  | natalia_s64 | 44 | 98.47% | 98.54% | 98.62% |
+  | natalia_s32 | 14 | 96.82% | 97.49% | 97.66% |
+  | gsm8k0_s64 | 17 | 92.97% | 93.20% | 93.48% |
+  | gsm8k0_s32 | 18 | 93.32% | 93.75% | 94.01% |
+  | chat0_s64 | 27 | 92.36% | 92.65% | 92.33% |
+  | chat0_s32 | 23 | 93.55% | 93.61% | 93.61% |
+  | humaneval0_s64 | 23 | 95.25% | 95.11% | 95.14% |
+  | humaneval0_s32 | 21 | 95.42% | 95.31% | 95.61% |
+  | all steps | 187 | 95.13% | 95.28% | 95.35% |
+
+  Per-group is higher than per-token in 6 of 8 runs. Int8 activations now cost 0.07 pt over all steps, against 0.22 pt
+  before. Most of the remaining gap to bf16 comes from the W4 weights.
 - The noise generator now clamps its uniforms below 1. This changes the noise slightly for some seeds (seen with 7 and
   1974, not 1973), so replies for those seeds can differ from older builds.
 - The input projection now follows the fp16-accumulate default like the other GEMMs (before: always fp32). Its unit-check
@@ -357,5 +373,5 @@ Natalia teacher-forced argmax agreement:
 ## Known gaps
 - W4 quality: free-run trajectories diverge from bf16 earlier than the W8 control does.
 - FP8 KV scales (per-row, 0a205fd) show no measurable parity effect vs unscaled on natalia in any engine tested.
-- Per-token W4A8 (the earlier default) cost ~0.1-0.8 pt of teacher-forced agreement on one golden prompt; not re-measured for per-group W4A8. The task evals show no measurable quality loss for either.
+- Per-token W4A8 (the earlier default) cost ~0.1-0.8 pt of teacher-forced agreement on one golden prompt; per-group W4A8 costs 0.07-0.17 pt on the same prompt. The task evals show no measurable quality loss for either.
 - Converter peak RSS: 7445 MB with plain reads (default GPTQ conversion, re-measured). The earlier mmap version peaked at 11 GB.

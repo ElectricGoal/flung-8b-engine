@@ -344,7 +344,7 @@
 <tr><td><b>lab (bf16), 64+ES / 32+ES</b></td><td><b>87.9 / 88.5</b></td><td><b>70.7 / 70.3</b></td><td></td><td></td><td></td><td></td></tr>
 </table></div>
 <p>The plain gptq rows were measured with fp16 activations; the default is now W4A8. On GSM8K, W4A8 per-group vs gptq is −1.17 [−3.33, 0.67], p=0.55.</p>
-<p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 98.47% / 96.82%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with W4A8 and with fp8 KV.</p>
+<p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 per-group (default) 98.54% / 97.49%, W4A8 per-token (earlier) 98.47% / 96.82%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with W4A8 and with fp8 KV.</p>
 </details>
 
 <details>
