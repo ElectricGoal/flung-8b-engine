@@ -27,7 +27,7 @@ I also ran the original bf16 model through my own HumanEval setup (same prompts,
 
 - NVIDIA GPU with sm_89 (built and measured only on an NVIDIA RTX 4060 with 8 GB VRAM, 16 GB RAM), nvcc 13.5, CMake, Ninja.
 - Python with `torch`, `numpy`, `safetensors`, `tokenizers` and `jinja2` for the converter and `tools/flung`. Versions I used are pinned under [Pinned versions](#pinned-versions).
-- Disk: 4.6 GB for the engine file, plus 18 GB for the original bf16 model if you convert it yourself (Option B).
+- Disk: 4.6 GB for the engine file, plus 23 GB for the original bf16 model and the GPTQ weights if you convert it yourself (Option B).
 - RAM: converting (Option B) peaks at about 7.4 GB, so 16 GB is enough.
 
 ## Quick start
@@ -52,18 +52,21 @@ mv out/flung8b_gptq.eng out/flung8b.eng
 hf download ElectricGoal/flung-8b-engine tokenizer.json tokenizer_config.json --local-dir models/flung-8b
 ```
 
-**Option B: convert it yourself from the original model (18 GB download, then 5-10 min)**
+**Option B: convert it yourself from the original model (23 GB of downloads, then 5-10 min)**
 
 ```sh
 # download the original bf16 model (CC BY-NC 4.0) into models/flung-8b
 hf download black-forest-labs/flung-8b --local-dir models/flung-8b
+
+# download the GPTQ weights (5.4 GB) into golden/quant/gptq
+hf download ElectricGoal/flung-8b-engine --include "gptq/*" --local-dir golden/quant
 
 # convert it to the engine file, then check the result
 python tools/convert.py models/flung-8b out/flung8b.eng --gptq golden/quant/gptq   # omit --gptq for RTN
 python tools/check_convert.py models/flung-8b out/flung8b.eng
 ```
 
-For Option B: `golden/quant/gptq/` (the GPTQ weights) is not in the repo because of its size. Without `--gptq` the converter uses plain round-to-nearest W4, which is lower quality (see [RESULTS.md](RESULTS.md)). Option A already uses GPTQ.
+The GPTQ weights are on Hugging Face, not in this repo, because of their size. With them the converter builds the same file as Option A. Without `--gptq` it uses plain round-to-nearest W4, which is lower quality (see [RESULTS.md](RESULTS.md)).
 
 ### Step 3. Run
 
