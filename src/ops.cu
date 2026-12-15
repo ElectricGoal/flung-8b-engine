@@ -8,6 +8,17 @@ namespace {
 
 constexpr int ROW_THREADS = 512, PER_T = D / ROW_THREADS;  // 7
 static_assert(D % ROW_THREADS == 0);
+constexpr int LNQ_WARPS = 8, LNQ_THREADS = LNQ_WARPS * 32;  // 256 threads (high occupancy), up to 4 groups/warp
+constexpr int LNQ_GROUPS = D / GROUP;                       // 28
+constexpr int LNQ_ITERS = (LNQ_GROUPS + LNQ_WARPS - 1) / LNQ_WARPS;  // 4
+static_assert(D % GROUP == 0 && GROUP == 128);
+
+__device__ __forceinline__ int kappa_of(int p) {
+  const int ks = p >> 4, r = p & 15, tq = (r & 7) >> 1, j = ((r >> 3) << 1) | (r & 1);
+  return ks * 16 + tq * 4 + j;
+}
+
+__global__ void set_fwd_params_kernel(FwdParams* dst, FwdParams val) { *dst = val; }
 
 __device__ __forceinline__ float block_sum(float v, float* red) {
   for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
@@ -43,6 +54,72 @@ __global__ void __launch_bounds__(ROW_THREADS) ln_mod_kernel(const float* __rest
   for (int i = 0; i < PER_T; i++) {
     const int c = threadIdx.x + i * ROW_THREADS;
     out[static_cast<size_t>(r) * D + c] = __float2half((1.f + __half2float(mod[D + c])) * v[i] + __half2float(mod[c]));
+  }
+}
+
+// Fused ln_mod + per-group (128) int8 activation quantization directly from fp32 registers.
+// 8 warps (256 threads, high occupancy); each warp processes 3-4 full 128-element groups.
+__global__ void __launch_bounds__(LNQ_THREADS)
+    ln_mod_quant_kernel(const float* __restrict__ h, int8_t* __restrict__ a, float* __restrict__ sa,
+                        int* __restrict__ ag, const FwdParams* __restrict__ p, int layer, int which) {
+  __shared__ float red[32];
+  const int r = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  const half* mod = p->mod + (static_cast<size_t>(layer) * 6 + 3 * which) * D;
+  float v[LNQ_ITERS][4];
+  float s = 0.f;
+#pragma unroll
+  for (int it = 0; it < LNQ_ITERS; it++) {
+    const int g = warp + it * LNQ_WARPS;
+    if (g < LNQ_GROUPS) {
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        const int c = g * GROUP + i * 32 + lane;
+        v[it][i] = h[static_cast<size_t>(r) * D + c];
+        s += v[it][i];
+      }
+    }
+  }
+  const float mean = block_sum(s, red) / D;
+  float q2 = 0.f;
+#pragma unroll
+  for (int it = 0; it < LNQ_ITERS; it++) {
+    const int g = warp + it * LNQ_WARPS;
+    if (g < LNQ_GROUPS) {
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        v[it][i] -= mean;
+        q2 += v[it][i] * v[it][i];
+      }
+    }
+  }
+  const float inv_std = rsqrtf(block_sum(q2, red) / D + LN_EPS);
+  const int kap = kappa_of(lane);
+#pragma unroll
+  for (int it = 0; it < LNQ_ITERS; it++) {
+    const int g = warp + it * LNQ_WARPS;
+    if (g < LNQ_GROUPS) {
+      float mx = 0.f;
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        const int c = g * GROUP + i * 32 + lane;
+        v[it][i] = (1.f + __half2float(mod[D + c])) * (v[it][i] * inv_std) + __half2float(mod[c]);
+        mx = fmaxf(mx, fabsf(v[it][i]));
+      }
+      for (int o = 16; o; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+      const float sc = mx > 0.f ? mx / 127.f : 1.f, inv = 1.f / sc;
+      int qs = 0;
+#pragma unroll
+      for (int i = 0; i < 4; i++) {
+        const int q = max(-127, min(127, __float2int_rn(v[it][i] * inv)));
+        a[static_cast<size_t>(r) * D + g * GROUP + i * 32 + kap] = static_cast<int8_t>(q);
+        qs += q;
+      }
+      for (int o = 16; o; o >>= 1) qs += __shfl_xor_sync(0xffffffffu, qs, o);
+      if (lane == 0) {
+        sa[g * BLK + r] = sc;
+        ag[g * BLK + r] = qs;
+      }
+    }
   }
 }
 
@@ -85,7 +162,39 @@ __global__ void swiglu_kernel(const float* __restrict__ C, int splits, half* __r
   const size_t r = i / FF, j = i % FF, stride = static_cast<size_t>(BLK) * 2 * FF;
   const float a = sum_splits(C, splits, stride, r * 2 * FF + j);
   const float b = sum_splits(C, splits, stride, r * 2 * FF + FF + j);
-  u[i] = __float2half(a / (1.f + __expf(-a)) * b);
+  const float val = a / (1.f + __expf(-a)) * b;
+  u[i] = __float2half(fmaxf(-65504.f, fminf(65504.f, val)));
+}
+
+// Fused swiglu + per-group (128) int8 quantization directly from fp32 (no fp16 intermediate or overflow).
+__global__ void __launch_bounds__(GROUP)
+    swiglu_quant_kernel(const float* __restrict__ C, int splits, int8_t* __restrict__ qa, float* __restrict__ sa,
+                        int* __restrict__ ag) {
+  __shared__ float wmax[4];
+  __shared__ int wsum[4];
+  const int g = blockIdx.x, r = blockIdx.y, tid = threadIdx.x;
+  const int lane = tid & 31, warp = tid >> 5;
+  const int j = g * GROUP + tid;
+  const size_t stride = static_cast<size_t>(BLK) * 2 * FF;
+  const float a = sum_splits(C, splits, stride, static_cast<size_t>(r) * 2 * FF + j);
+  const float b = sum_splits(C, splits, stride, static_cast<size_t>(r) * 2 * FF + FF + j);
+  const float v = a / (1.f + __expf(-a)) * b;
+  float mx = fabsf(v);
+  for (int o = 16; o; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+  if (lane == 0) wmax[warp] = mx;
+  __syncthreads();
+  mx = fmaxf(fmaxf(wmax[0], wmax[1]), fmaxf(wmax[2], wmax[3]));
+  const float sc = mx > 0.f ? mx / 127.f : 1.f, inv = 1.f / sc;
+  const int q = max(-127, min(127, __float2int_rn(v * inv)));
+  qa[static_cast<size_t>(r) * FF + (j & ~31) + kappa_of(j & 31)] = static_cast<int8_t>(q);
+  int qs = q;
+  for (int o = 16; o; o >>= 1) qs += __shfl_xor_sync(0xffffffffu, qs, o);
+  if (lane == 0) wsum[warp] = qs;
+  __syncthreads();
+  if (tid == 0) {
+    sa[g * BLK + r] = sc;
+    ag[g * BLK + r] = wsum[0] + wsum[1] + wsum[2] + wsum[3];
+  }
 }
 
 // One warp per (token, head, q|k|v): QK-RMSNorm (scale), RoPE on (2i, 2i+1) pairs; write Q [h][tok][64], K/V cache.
@@ -142,8 +251,14 @@ __global__ void clean_embed_kernel(const int* __restrict__ ids, const half* __re
 
 }  // namespace
 
+void set_fwd_params(FwdParams* dst, int n, int past, int pos0, const half* mod, cudaStream_t st) {
+  set_fwd_params_kernel<<<1, 1, 0, st>>>(dst, FwdParams{n, past, pos0, past + n, mod});
+}
 void ln_mod(const float* h, half* out, const FwdParams* p, int layer, int which, cudaStream_t st) {
   ln_mod_kernel<<<BLK, ROW_THREADS, 0, st>>>(h, out, p, layer, which);
+}
+void ln_mod_quant(const float* h, int8_t* a, float* sa, int* ag, const FwdParams* p, int layer, int which, cudaStream_t st) {
+  ln_mod_quant_kernel<<<BLK, LNQ_THREADS, 0, st>>>(h, a, sa, ag, p, layer, which);
 }
 void final_ln(const float* h, half* out, cudaStream_t st) { final_ln_kernel<<<BLK, ROW_THREADS, 0, st>>>(h, out); }
 void residual(float* h, const float* C, int splits, const FwdParams* p, int layer, int which, const float* bias,
@@ -152,6 +267,9 @@ void residual(float* h, const float* C, int splits, const FwdParams* p, int laye
 }
 void swiglu(const float* C, int splits, half* u, cudaStream_t st) {
   swiglu_kernel<<<BLK * FF / 256, 256, 0, st>>>(C, splits, u);
+}
+void swiglu_quant(const float* C, int splits, int8_t* a, float* sa, int* ag, cudaStream_t st) {
+  swiglu_quant_kernel<<<dim3(FF / GROUP, BLK), GROUP, 0, st>>>(C, splits, a, sa, ag);
 }
 void qkv_post(const float* C, int splits, const float* qn, const float* kn, const float2* rope, half* Q, void* Kc,
               void* Vc, int cap, int fp8, const FwdParams* p, cudaStream_t st) {

@@ -34,9 +34,9 @@ def calibrate(rp: Replay, runs, qdir: Path):
     def observe(layer, name, x):
         x = x.reshape(-1, x.shape[-1]).float()
         b = buf.setdefault(name, {"xmax": torch.zeros(x.shape[1], device=x.device),
-                                  "H": torch.zeros(x.shape[1], x.shape[1], device=x.device), "n": 0, "xs": []})
+                                  "H": torch.zeros(x.shape[1], x.shape[1], device=x.device, dtype=torch.float64), "n": 0, "xs": []})
         b["xmax"] = torch.maximum(b["xmax"], x.abs().amax(0))
-        b["H"] += x.T @ x
+        b["H"] += (x.T @ x).double()
         b["n"] += x.shape[0]
         b["xs"].append(x[torch.randperm(x.shape[0], device=x.device)[: max(1, N_AWQ_TOKENS // 32)]].bfloat16())
 

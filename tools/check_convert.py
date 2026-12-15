@@ -51,6 +51,16 @@ def test_quant():
         e = float((cv.dequant(q, s, m) - w).norm() / w.norm())
         assert e < tol, (bits, e)
         print(f"rtn{bits} relerr {e:.4f}")
+    # zero / constant / tiny-range groups must never underflow fp16 scale to 0 or produce NaN
+    w_edge = torch.randn(16, 256) * 0.02
+    w_edge[0, :128] = 0.0
+    w_edge[1, :128] = 1e-6
+    w_edge[2, :128] = torch.linspace(0.0, 1e-6, 128)
+    for bits in (4, 8):
+        q, s, m = cv.quantize_rtn(w_edge, bits)
+        assert (s > 0).all(), f"zero fp16 scale in rtn{bits}"
+        dq = cv.dequant(q, s, m)
+        assert torch.isfinite(dq).all() and (dq[0, :128] == 0).all(), f"non-finite or non-zero dq in rtn{bits}"
 
 
 def import_reference(model_dir: str):

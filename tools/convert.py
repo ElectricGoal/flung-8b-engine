@@ -23,6 +23,7 @@ MAGIC = b"FLUNGENG"
 VERSION = 1
 ALIGN = 256
 GROUP = 128
+FP16_MIN_SCALE = 2.0**-24  # smallest positive fp16 subnormal (~5.96e-8); 1e-8 underflows to 0 in fp16
 STEPS_SETS = (32, 64)
 # sampler constants from generation_flung.py (fixed, as trained)
 T_MIN, SDE_GAMMA = 0.01, 5.0
@@ -59,7 +60,7 @@ def quantize_rtn(w: torch.Tensor, bits: int):
     g = w.view(n, k // GROUP, GROUP)
     lo, hi = g.amin(-1), g.amax(-1)
     qmax = (1 << bits) - 1
-    s = ((hi - lo) / qmax).clamp(min=1e-8).half()
+    s = ((hi - lo) / qmax).clamp(min=FP16_MIN_SCALE).half()
     m = lo.half()
     q = torch.round((g - m.float()[..., None]) / s.float()[..., None]).clamp(0, qmax).to(torch.uint8)
     return q.view(n, k), s.t().contiguous(), m.t().contiguous()
@@ -186,7 +187,7 @@ def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict):
 
     def add_linear(name, n, k):
         bits = linear_bits(name, recipe)
-        assert n % 32 == 0 and k % GROUP == 0, (name, n, k)
+        assert n % 128 == 0 and k % GROUP == 0, (name, n, k)
         linears[name] = {"bits": bits, "N": n, "K": k, "group": GROUP}
         add(f"{name}.qweight", "u8", [n * k * bits // 8])
         if bits < 16:
@@ -251,6 +252,8 @@ class Gptq:
 
     def __init__(self, path: str | None):
         self.path = path
+        self._layer: int | None = None
+        self._data: dict[str, torch.Tensor] | None = None
 
     def get(self, name: str):
         m = re.fullmatch(r"blocks\.(\d+)\.(attn\.qkv|attn\.proj|mlp\.0|mlp\.2)", name)
@@ -258,7 +261,11 @@ class Gptq:
             return None
         from safetensors.torch import load_file
 
-        t = load_file(os.path.join(self.path, f"L{int(m.group(1)):02d}.safetensors"))
+        layer = int(m.group(1))
+        if self._layer != layer:
+            self._data = load_file(os.path.join(self.path, f"L{layer:02d}.safetensors"))
+            self._layer = layer
+        t = self._data
         q, sc, z = (t[f"{m.group(2)}.weight.{k}"] for k in ("q", "scale", "zero"))
         s = sc.t().contiguous()
         return q.contiguous(), s, (-(z.float()) * s.float().t()).t().half().contiguous()

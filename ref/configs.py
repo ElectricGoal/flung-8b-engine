@@ -81,8 +81,12 @@ def make_hooks(spec: dict, art: Artifacts | None = None) -> Hooks:
             return Q.rtn_minmax(w, 8).to(w.dtype)
         s = pre_scale(layer, name, w)
         if not applies(layer, name) or w_mode is None:
-            return w if s is None else w  # smoothing alone is exact for an unquantized weight
+            return w
         if w_mode == "gptq":
+            if s is not None:
+                # Pre-computed GPTQ codes were calibrated without `s`; quantize W*s with RTN
+                # so SmoothQuant scales are applied consistently to both weights and activations.
+                return (Q.rtn(w.float() * s) / s).to(w.dtype)
             return art.gptq_weight(layer, name).to(w.dtype)
         if s is None:
             return Q.rtn(w).to(w.dtype)

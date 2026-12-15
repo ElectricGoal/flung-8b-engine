@@ -101,6 +101,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   };
   embed_ = static_cast<const half*>(ptr("embed"));
   scp_ = lin("self_cond_proj");
+  scp_.acc16 = acc16;
   scp_bias_ = static_cast<const float*>(ptr("self_cond_proj.bias"));
   head_ = lin("output_head.proj");
   head_.acc16 = acc16 && getenv("FLUNG_HEAD_ACC32") == nullptr;
@@ -127,7 +128,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   o_ = dalloc<half>(BLK * D);
   if (const char* m = getenv("FLUNG_A8_MASK")) a8_mask_ = atoi(m);
   kv_unscaled_ = getenv("FLUNG_KV_UNSCALED") != nullptr;  // A/B against the per-row fp8 KV scales
-  if (a8_) qa_ = dalloc<int8_t>(BLK * FF), sa_ = dalloc<float>(BLK), ag_ = dalloc<int>(BLK * (FF / GROUP));
+  if (a8_) qa_ = dalloc<int8_t>(BLK * FF), sa_ = dalloc<float>(BLK * (FF / GROUP)), ag_ = dalloc<int>(BLK * (FF / GROUP));
   const size_t kv_bytes = L_ * kv_layer_bytes(cap_, kv_fp8_);
   kc_ = dalloc<uint8_t>(kv_bytes);
   vc_ = dalloc<uint8_t>(kv_bytes);
@@ -145,7 +146,8 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   argmax_ = dalloc<int>(BLK);
   ids_dev_ = dalloc<int>(BLK);
   params_ = dalloc<FwdParams>(1);
-  CK(cudaMallocHost(&params_host_, sizeof(FwdParams)));
+  CK(cudaMallocHost(&ids_host_, BLK * sizeof(int)));
+  CK(cudaMallocHost(&cnt_host_, BLK * sizeof(int)));
   {  // RoPE table exactly as _rope(): angle in float64, cos/sin rounded to fp32
     std::vector<float2> rope(static_cast<size_t>(ROPE_MAX) * (HD / 2));
     for (int p = 0; p < ROPE_MAX; p++)
@@ -173,7 +175,8 @@ Engine::~Engine() {
   for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
                                               kw_, kcnt_, argmax_, ids_dev_, rope_, params_})
     cudaFree(p);
-  cudaFreeHost(params_host_);
+  cudaFreeHost(ids_host_);
+  cudaFreeHost(cnt_host_);
   cudaStreamDestroy(st_);
 }
 
@@ -207,10 +210,17 @@ void Engine::forward(bool head, FILE* dump) {
   for (int l = 0; l < L_; l++) {
     uint8_t* kc = kc_ + l * lstride;
     uint8_t* vc = vc_ + l * lstride;
-    ln_mod(h_, act_, params_, l, 0, st_);
-    mark("ln_mod");
-    lin(act_, qkv_[l], SPLIT_QKV, 0);
-    mark("gemm_qkv");
+    if (use_a8(qkv_[l], 0)) {
+      ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 0, st_);
+      mark("ln_mod");
+      gemm_a8(qa_, sa_, ag_, qkv_[l], c_, SPLIT_QKV, st_);
+      mark("gemm_qkv");
+    } else {
+      ln_mod(h_, act_, params_, l, 0, st_);
+      mark("ln_mod");
+      lin(act_, qkv_[l], SPLIT_QKV, 0);
+      mark("gemm_qkv");
+    }
     qkv_post(c_, SPLIT_QKV, qn_[l], kn_[l], rope_, q_, kc, vc, cap_, kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0, params_, st_);
     mark("qknorm_rope");
     attention(q_, kc, vc, o_, cap_, kv_fp8_, params_, st_);
@@ -219,14 +229,28 @@ void Engine::forward(bool head, FILE* dump) {
     mark("gemm_proj");
     residual(h_, c_, SPLIT_PROJ, params_, l, 0, nullptr, st_);
     mark("residual");
-    ln_mod(h_, act_, params_, l, 1, st_);
-    mark("ln_mod");
-    lin(act_, mlp0_[l], SPLIT_MLP0, 2);
-    mark("gemm_mlp0");
-    swiglu(c_, SPLIT_MLP0, u_, st_);
-    mark("swiglu");
-    lin(u_, mlp2_[l], SPLIT_MLP2, 3);
-    mark("gemm_mlp2");
+    if (use_a8(mlp0_[l], 2)) {
+      ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 1, st_);
+      mark("ln_mod");
+      gemm_a8(qa_, sa_, ag_, mlp0_[l], c_, SPLIT_MLP0, st_);
+      mark("gemm_mlp0");
+    } else {
+      ln_mod(h_, act_, params_, l, 1, st_);
+      mark("ln_mod");
+      lin(act_, mlp0_[l], SPLIT_MLP0, 2);
+      mark("gemm_mlp0");
+    }
+    if (use_a8(mlp2_[l], 3)) {
+      swiglu_quant(c_, SPLIT_MLP0, qa_, sa_, ag_, st_);
+      mark("swiglu");
+      gemm_a8(qa_, sa_, ag_, mlp2_[l], c_, SPLIT_MLP2, st_);
+      mark("gemm_mlp2");
+    } else {
+      swiglu(c_, SPLIT_MLP0, u_, st_);
+      mark("swiglu");
+      lin(u_, mlp2_[l], SPLIT_MLP2, 3);
+      mark("gemm_mlp2");
+    }
     residual(h_, c_, SPLIT_MLP2, params_, l, 1, nullptr, st_);
     mark("residual");
     dump_h(h_, BLK * D);
@@ -242,7 +266,7 @@ void Engine::forward(bool head, FILE* dump) {
 
 // Trunk linear into c_: fp16-dequant GEMM, or W4A8 (per-token int8 activations) when a8_.
 void Engine::lin(const half* A, const QLinear& W, int splits, int op) {
-  if (!a8_ || W.bits != 4 || !(a8_mask_ >> op & 1)) return gemm(A, W, c_, splits, st_);
+  if (!use_a8(W, op)) return gemm(A, W, c_, splits, st_);
   quant_act(A, W.K, qa_, sa_, ag_, st_);
   gemm_a8(qa_, sa_, ag_, W, c_, splits, st_);
 }
@@ -277,9 +301,7 @@ void Engine::run_graph(bool head) {
 }
 
 void Engine::set_params(int n, int past, int pos0, const half* mod) {
-  CK(cudaStreamSynchronize(st_));  // params_host_ may still be in flight
-  *params_host_ = FwdParams{n, past, pos0, past + n, mod};
-  CK(cudaMemcpyAsync(params_, params_host_, sizeof(FwdParams), cudaMemcpyHostToDevice, st_));
+  set_fwd_params(params_, n, past, pos0, mod, st_);
 }
 
 void Engine::clean_pass(const int* ids_host, int n, int past, int pos0, const char* tag) {
@@ -385,9 +407,11 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
       CK(cudaEventDestroy(e0));
       CK(cudaEventDestroy(e1));
     }
-    CK(cudaMemcpyAsync(ids.data(), argmax_, n * sizeof(int), cudaMemcpyDeviceToHost, st_));
-    CK(cudaMemcpyAsync(cnt.data(), kcnt_, BLK * sizeof(int), cudaMemcpyDeviceToHost, st_));
+    CK(cudaMemcpyAsync(ids_host_, argmax_, n * sizeof(int), cudaMemcpyDeviceToHost, st_));
+    CK(cudaMemcpyAsync(cnt_host_, kcnt_, BLK * sizeof(int), cudaMemcpyDeviceToHost, st_));
     CK(cudaStreamSynchronize(st_));
+    std::copy(ids_host_, ids_host_ + n, ids.begin());
+    std::copy(cnt_host_, cnt_host_ + BLK, cnt.begin());
     if (io.steps) {
       std::vector<float> x0(nd);
       CK(cudaMemcpy(x0.data(), x0_, nd * sizeof(float), cudaMemcpyDeviceToHost));
@@ -403,9 +427,14 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
     if (!prev.empty()) unchanged = ids == prev ? unchanged + 1 : 0;
     if (i == cfg.steps - 1) return ids;
     prev = ids;
-    draw_noise(z_, n, cfg, draw, io.noise);  // drawn before an early stop too (RNG stream)
+    if (cfg.stable_stop && unchanged >= cfg.stable_stop) {
+      if (io.noise && fseeko(io.noise, static_cast<off_t>(nd * sizeof(float)), SEEK_CUR) != 0)
+        throw std::runtime_error("noise file seek failed");
+      draw++;  // preserve RNG stream alignment without launching dead noise + arrival kernels
+      return ids;
+    }
+    draw_noise(z_, n, cfg, draw, io.noise);
     arrival(x_, x0_, z_, static_cast<float>(sc[2]), st_);
-    if (cfg.stable_stop && unchanged >= cfg.stable_stop) return ids;
   }
   return io.force ? forced_ids : ids;
 }

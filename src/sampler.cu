@@ -21,7 +21,9 @@ __global__ void noise_kernel(float* __restrict__ z, int n4, unsigned long long s
   if (i >= n4) return;
   const uint4 r = philox(make_uint4(i, draw, 0x464c554e, 0), make_uint2(uint32_t(seed), uint32_t(seed >> 32)));
   const float s = 2.3283064365386963e-10f;  // 2^-32
-  const float u1 = (r.x + 1.f) * s, u2 = r.y * s, u3 = (r.z + 1.f) * s, u4 = r.w * s;
+  // Clamp u1, u3 strictly below 1.0f so fast_math logf(u) is always < 0 (prevents sqrtf(-eps) -> NaN).
+  const float u1 = fminf((r.x + 1.f) * s, 0.99999994f), u2 = r.y * s;
+  const float u3 = fminf((r.z + 1.f) * s, 0.99999994f), u4 = r.w * s;
   const float a = sqrtf(-2.f * logf(u1)), b = sqrtf(-2.f * logf(u3));
   float s1, c1, s2, c2;
   sincospif(2.f * u2, &s1, &c1);
@@ -208,11 +210,18 @@ __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ l
     float before = s_before;
     int cnt = s_cnt;
     RowMeta m{mx, 0.f, -INFINITY, bstar, -1};
-    for (int i = 0; i < nb && before <= top_p * z; i++) {
-      if (cnt < cap) kidx[static_cast<size_t>(r) * cap + cnt] = bi[i], kw[static_cast<size_t>(r) * cap + cnt] = bd[i];
-      cnt++;
-      before += __expf(-bd[i]);
-      m.dcut = bd[i], m.icut = bi[i];
+    if (s_nb > BCAP) {
+      // Crossing bin overflowed smem: deterministically keep the entire crossing bin via dense fallback
+      // instead of dropping tokens in non-deterministic atomicAdd order.
+      m.dcut = INFINITY, m.icut = 0x7fffffff;
+      cnt = max(cnt + s_nb, cap + 1);
+    } else {
+      for (int i = 0; i < nb && before <= top_p * z; i++) {
+        if (cnt < cap) kidx[static_cast<size_t>(r) * cap + cnt] = bi[i], kw[static_cast<size_t>(r) * cap + cnt] = bd[i];
+        cnt++;
+        before += __expf(-bd[i]);
+        m.dcut = bd[i], m.icut = bi[i];
+      }
     }
     s_cnt = cnt;
     g_meta[r] = m;

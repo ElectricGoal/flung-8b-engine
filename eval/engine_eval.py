@@ -38,12 +38,29 @@ LOCK = "/tmp/flung-gpu.lock"
 
 
 def make_render():
-    sys.path.insert(0, str(ROOT / "ref"))
-    from stream_model import import_official, load_tokenizer
+    if (ROOT / "models" / "flung-8b" / "generation_flung.py").exists():
+        try:
+            sys.path.insert(0, str(ROOT / "ref"))
+            from stream_model import import_official, load_tokenizer
 
-    _, gf, _ = import_official()
-    tok = load_tokenizer()
-    return tok, lambda messages: gf.FlungSamplingMixin.render(tok, messages).tolist()
+            _, gf, _ = import_official()
+            tok = load_tokenizer()
+            return tok, lambda messages: gf.FlungSamplingMixin.render(tok, messages).tolist()
+        except ImportError:
+            pass
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+    from tokenizers import Tokenizer
+
+    mdir = ROOT / "models" / "flung-8b"
+    tok = Tokenizer.from_file(str(mdir / "tokenizer.json"))
+    tpl = json.loads((mdir / "tokenizer_config.json").read_text())["chat_template"]
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
+
+    def render(messages):
+        text = env.from_string(tpl).render(messages=messages, add_generation_prompt=True)
+        return tok.encode(text.replace("<think>\n\n</think>\n\n", ""), add_special_tokens=False).ids
+
+    return tok, render
 
 
 class StepDumpReader(threading.Thread):

@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
   CK(cudaMemcpy(da, a.data(), na, cudaMemcpyHostToDevice)); CK(cudaMemcpy(dw, w.data(), nw, cudaMemcpyHostToDevice));
   QLinear L{n, k, bits, acc16, (const uint8_t*)dw, (const half*)ds, (const half*)dm};
   int8_t* qa; float* sa; int* ag;
-  CK(cudaMalloc(&qa, 128ull * k)); CK(cudaMalloc(&sa, 512)); CK(cudaMalloc(&ag, 128ull * k / 128 * 4));
+  CK(cudaMalloc(&qa, 128ull * k)); CK(cudaMalloc(&sa, 128ull * k / 128 * 4)); CK(cudaMalloc(&ag, 128ull * k / 128 * 4));
   auto run = [&] {
     if (!a8) return gemm((const half*)da, L, dc, splits, 0);
     quant_act((const half*)da, k, qa, sa, ag, 0);

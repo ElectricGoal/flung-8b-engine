@@ -10,6 +10,7 @@ from __future__ import annotations
 import torch
 
 GROUP = 128
+FP16_MIN_SCALE = 2.0**-24  # smallest positive fp16 subnormal (~5.96e-8); 1e-8 underflows to 0 in fp16
 
 
 # -- int4 weights -------------------------------------------------------------------------------
@@ -17,9 +18,9 @@ def int4_params(w: torch.Tensor, group: int = GROUP):
     """Per-group asym params for w [out, in] (fp32). Returns scale, zero [out, in//group]."""
     g = w.reshape(w.shape[0], -1, group)
     lo, hi = g.amin(-1).clamp(max=0), g.amax(-1).clamp(min=0)
-    scale = ((hi - lo) / 15).clamp(min=1e-8)
+    scale = ((hi - lo) / 15).clamp(min=FP16_MIN_SCALE).half().float()  # scale stored as fp16
     zero = (-lo / scale).round().clamp(0, 15)
-    return scale.half().float(), zero  # scale stored as fp16
+    return scale, zero
 
 
 def int4_quant(w: torch.Tensor, scale, zero, group: int = GROUP):
@@ -46,7 +47,7 @@ def rtn_minmax(w: torch.Tensor, bits: int, group: int = GROUP) -> torch.Tensor:
     g = w.float().view(n, k // group, group)
     lo, hi = g.amin(-1), g.amax(-1)
     qmax = (1 << bits) - 1
-    s = ((hi - lo) / qmax).clamp(min=1e-8).half().float()
+    s = ((hi - lo) / qmax).clamp(min=FP16_MIN_SCALE).half().float()
     m = lo.half().float()
     q = torch.round((g - m[..., None]) / s[..., None]).clamp(0, qmax)
     return (q * s[..., None] + m[..., None]).view(n, k)
@@ -55,7 +56,7 @@ def rtn_minmax(w: torch.Tensor, bits: int, group: int = GROUP) -> torch.Tensor:
 def int8_per_channel(w: torch.Tensor) -> torch.Tensor:
     """W8 symmetric per output row (used for the output head)."""
     w = w.float()
-    s = (w.abs().amax(1, keepdim=True) / 127).clamp(min=1e-8).half().float()
+    s = (w.abs().amax(1, keepdim=True) / 127).clamp(min=FP16_MIN_SCALE).half().float()
     return (w / s).round().clamp(-127, 127) * s
 
 
@@ -165,6 +166,16 @@ def self_test():
     assert (act_int8(x) - x).abs().max() < x.abs().max() / 127
     kv = torch.randn(1, 4, 16, 8)
     assert (fp8_per_head(kv) - kv).abs().max() < 0.1 * kv.abs().max()
+    # edge cases: zero / tiny groups must never underflow fp16 scale to 0 or poison GPTQ with NaN
+    w_edge = w.clone()
+    w_edge[0, :GROUP] = 0.0
+    w_edge[1, :GROUP] = 1e-6
+    w_edge[2, :GROUP] = torch.linspace(0.0, 1e-6, GROUP)
+    Qe, se, ze = gptq(w_edge, H)
+    dqe = int4_dequant(Qe, se, ze)
+    assert (se > 0).all() and torch.isfinite(dqe).all(), "gptq produced non-finite values on zero/tiny group"
+    assert torch.isfinite(rtn_minmax(w_edge, 8)).all(), "rtn_minmax(8) produced non-finite values"
+    assert torch.isfinite(int8_per_channel(torch.zeros(4, 128))).all(), "int8_per_channel produced non-finite values"
     print(f"quant self-test ok: gptq mse {e_g:.4f} < rtn mse {e_r:.4f}")
 
 
