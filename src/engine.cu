@@ -264,7 +264,7 @@ void Engine::forward(bool head, FILE* dump) {
   }
 }
 
-// Trunk linear into c_: fp16-dequant GEMM, or W4A8 (per-token int8 activations) when a8_.
+// Trunk linear into c_: fp16-dequant GEMM, or W4A8 (per-group int8 activations) when a8_.
 void Engine::lin(const half* A, const QLinear& W, int splits, int op) {
   if (!use_a8(W, op)) return gemm(A, W, c_, splits, st_);
   quant_act(A, W.K, qa_, sa_, ag_, st_);

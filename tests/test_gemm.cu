@@ -39,5 +39,5 @@ int main(int argc, char** argv) {
   }
   double rel = sqrt(err / ref);
   printf("a8=%d acc16=%d N=%d K=%d bits=%d splits=%d rel=%.2e maxabs=%.2e  %.3f ms  %.1f TFLOPS\n", a8, acc16, n, k, bits, splits, rel, maxe, ms, 2.0 * 128 * n * k / ms / 1e9);
-  return rel < (a8 ? 2e-2 : acc16 ? 3e-3 : 1e-3) ? 0 : 1;  // a8: per-token int8 A error
+  return rel < (a8 ? 2e-2 : acc16 ? 3e-3 : 1e-3) ? 0 : 1;  // a8: per-group int8 A error
 }

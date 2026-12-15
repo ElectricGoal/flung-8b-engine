@@ -4,7 +4,7 @@ All numbers were measured on the owner's laptop: NVIDIA RTX 4060, 8 GB VRAM (sm_
 Settings: seed 1973, temperature 0.3, top-p 0.9, stable-stop 4.
 Defaults unless stated: engine `out/flung8b.eng` (W4 g128 GPTQ trunk, W8 head and input projection), fp16 KV, `--ctx 4096`, and fp16-accumulate GEMMs.
 The engine default is now W4A8 (int8 activations, see "Task eval" below). Sections measured before that
-change used fp16 activations: there "default" means what is now `--no-a8`, and `--a8` means today's default.
+change used fp16 activations: there "default" means what is now `--no-a8`, and `--a8` means the per-token W4A8 of that time, since replaced by the per-group version below.
 The GPU was shared with the reference jobs, and runs were serialized with `flock /tmp/flung-gpu.lock`.
 
 ## Converter (step 1)
@@ -68,17 +68,33 @@ Prompt benchmark (`tests/bench_prompts.sh`, CUDA graphs, seed 1973):
 - A 52-token prompt prefills in ~76 ms.
 - tok/s is dominated by forwards per block, which varies a lot with near-tie flicker in the stop rule (see SAMPLER_NOTES.md).
 
-## Task eval: W4A8 vs fp16 activations
+## Task eval: per-group W4A8 (current default)
+Int8 activations now use one scale per token and per group of 128 inputs (before: one per token), and mlp2 runs int8
+too. Binary c35beb4b, 64 steps, 3 seeds, HumanEval-164 and GSM8K-200, same engine file. Both HumanEval columns use the
+current scorer.
+
+| activations | HumanEval | tok/s | fwd/blk | GSM8K | tok/s | fwd/blk | peak VRAM |
+|---|---|---|---|---|---|---|---|
+| per-group int8, all 4 linears (default) | 68.70 | 159.6 | 16.88 | 88.33 | 115.0 | 21.50 | 6978 MB |
+| per-token int8, mlp2 fp16 (previous default) | 69.72 | 147.8 | 17.43 | 88.67 | 103.7 | 22.60 | 6978 MB |
+
+- Paired, new minus previous: HumanEval -1.02 pt, 95% CI [-3.46, 1.22], p = 0.50; GSM8K -0.33 [-2.33, 1.5], p = 1.0.
+  No measurable change in quality.
+- HumanEval, new minus original bf16: +2.03 pt [-1.83, 6.1], p = 0.71.
+- Replies: `eval/results/engine_fix_g128_{gsm8k,humaneval}_s64.jsonl`.
+
+## Task eval: per-token W4A8 vs fp16 activations (earlier build)
 The eval, binary d875be46, 64 steps, 3 seeds; HumanEval 164 and GSM8K 200 problems per seed, GPTQ engine.
 
 | activations | HumanEval | tok/s | GSM8K | tok/s | peak VRAM |
 |---|---|---|---|---|---|
-| int8 (`--a8`, now default) | 69.5 | 148 | 88.7 | 104 | 6978 MB |
+| per-token int8 (`--a8`, default at the time) | 69.5 | 148 | 88.7 | 104 | 6978 MB |
 | fp16 (`--no-a8`) | 68.1 | 104 | 89.5 | 73 | - |
 
 Quality is within noise either way (+1.4 HumanEval, -0.8 GSM8K); throughput is ~1.4x. So W4A8 is the default.
 
 ### HumanEval: engine vs the original bf16 model
+The engine here is the earlier per-token W4A8 build; the current one is compared in the section above.
 HumanEval-164, seeds 1973/1974/1975, 64 steps, stable-stop 4, same prompts. The bf16 model ran through
 `ref/stream_model.py` on a rented RTX 5060 Ti (16 GB). Both sets of replies were scored again with the current scorer.
 
@@ -99,9 +115,30 @@ HumanEval-164, seeds 1973/1974/1975, 64 steps, stable-stop 4, same prompts. The 
 - bf16 is 4 pt under the lab's 70.7 in this setup, so quantization does not explain the gap to the lab number.
 - Replies: `eval/results/ref_bf16_humaneval_s64.jsonl` and `eval/results/engine_gptq_a8_humaneval_s64.jsonl`.
 
-## W4A8 (default since the task eval; was `--a8`)
-Trunk qkv, proj and mlp0 run per-token int8 activations on int8 tensor cores (`mma.m16n8k32.s8.u8`); mlp2
-stays fp16-dequant (`FLUNG_A8_MASK`, default 7). The head stays W8.
+## W4A8, per-group activations (current default)
+All four trunk linears run int8 activations on int8 tensor cores (`mma.m16n8k32.s8.u8`), one scale per token and group
+of 128 (`FLUNG_A8_MASK`, default 15). The head stays W8.
+
+- GEMM unit check (`tests/a8_gemm_check.sh`): rel 6.5e-3 vs fp64 on every shape (per-token: 8.6e-3..9.1e-3).
+- Error added by int8 activations, against the same build with `--no-a8 --acc32`:
+
+  | pass | prompt | per-token, mlp2 fp16: last-layer rel. err / argmax agreement | per-group, all four |
+  |---|---|---|---|
+  | last prefill chunk | gsm8k0 | 0.136 / 92.1% | 0.015 / 97.7% |
+  | last prefill chunk | humaneval0 | 0.493 / 94.5% | 0.023 / 97.7% |
+  | block 0, step 0 | gsm8k0 | 0.075 / 91.4% | 0.029 / 96.1% |
+  | block 0, step 0 | humaneval0 | 0.094 / 82.0% | 0.047 / 95.3% |
+
+- ms/forward, graphed, gsm8k0, stop rule off, median of 5 alternating runs: 39.2 (previous build 45.7, `--no-a8` 60.4).
+- Profile per forward (ungraphed): 35.0 ms (previous build 39.0, `--no-a8` 56.7).
+  mlp0 10.3, qkv 5.6, mlp2 5.0, head 3.8, sampler 3.1, proj 2.6.
+- Golden parity was not re-run for this version.
+- The noise generator now clamps its uniforms below 1. This changes the noise slightly for some seeds (seen with 7 and
+  1974, not 1973), so replies for those seeds can differ from older builds.
+
+## W4A8, per-token activations (earlier build)
+Everything in this section was measured with one activation scale per token. Trunk qkv, proj and mlp0 ran int8; mlp2
+stayed fp16-dequant (`FLUNG_A8_MASK` was 7).
 
 - GEMM unit check (`tests/a8_gemm_check.sh`): rel 8.6e-3..9.1e-3 vs fp64. Fastest split, int8 conversion included:
 
@@ -112,7 +149,7 @@ stays fp16-dequant (`FLUNG_A8_MASK`, default 7). The head stays W8.
   | proj 3584x3584 | 0.142 ms | 0.071 ms |
   | mlp2 3584x9600 | 0.371 ms | 0.170 ms |
 
-- Why mlp2 is excluded: last-prefill-chunk cosine vs golden at layer 5 is 0.9997 with no int8 activations,
+- Why mlp2 was excluded: last-prefill-chunk cosine vs golden at layer 5 is 0.9997 with no int8 activations,
   0.9933 with int8 on mlp2 alone, and 0.9848 with all four. The SwiGLU output has outlier channels.
 - Teacher-forced argmax agreement, natalia: s64 98.47% (default 98.6%), s32 96.82% (default 97.6%).
   All four ops: 98.40% / 97.15%. qkv+proj only: 98.54% at s64.
@@ -312,5 +349,5 @@ Natalia teacher-forced argmax agreement:
 ## Known gaps
 - W4 quality: free-run trajectories diverge from bf16 earlier than the W8 control does.
 - FP8 KV scales (per-row, 0a205fd) show no measurable parity effect vs unscaled on natalia in any engine tested.
-- W4A8 (default) costs ~0.1-0.8 pt of teacher-forced agreement on one golden prompt; the task eval shows no quality loss.
+- Per-token W4A8 (the earlier default) cost ~0.1-0.8 pt of teacher-forced agreement on one golden prompt; not re-measured for per-group W4A8. The task evals show no measurable quality loss for either.
 - Converter peak RSS: 7445 MB with plain reads (default GPTQ conversion, re-measured). The earlier mmap version peaked at 11 GB.

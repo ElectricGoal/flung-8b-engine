@@ -2,7 +2,7 @@
 //              [--max-new 2048] [--ctx 4096] [--end-id 151645] [--noise FILE] [--force FILE] [--step-dump FILE]
 //              [--acc32]  (GEMMs accumulate in fp32; default fp16 per 64-k tile, ~1.3x faster, parity-neutral)
 //              [--kv-fp8] (e4m3 KV cache: half the memory)
-//              [--no-a8|--a16] (default W4A8: W4 trunk linears on int8 tensor cores with per-token int8
+//              [--no-a8|--a16] (default W4A8: W4 trunk linears on int8 tensor cores with per-group int8
 //              activations; this turns it off. --a8 is accepted as a no-op)
 // Reads one prompt per stdin line as space/comma separated token ids; writes one JSON line per prompt.
 #include <cstring>

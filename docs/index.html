@@ -33,9 +33,9 @@
 </div>
 
 <div class="stats">
-<div class="stat"><b>148 tok/s</b><span>on HumanEval prompts, 64 steps, W4A8</span></div>
-<div class="stat"><b>104 tok/s</b><span>on GSM8K prompts, 64 steps, W4A8</span></div>
-<div class="stat"><b>88.7 · 69.5</b><span>GSM8K · HumanEval accuracy (3-seed mean)</span></div>
+<div class="stat"><b>160 tok/s</b><span>on HumanEval prompts, 64 steps, W4A8</span></div>
+<div class="stat"><b>115 tok/s</b><span>on GSM8K prompts, 64 steps, W4A8</span></div>
+<div class="stat"><b>88.3 · 68.7</b><span>GSM8K · HumanEval accuracy (3-seed mean)</span></div>
 <div class="stat"><b>6978 MB</b><span>peak VRAM during the eval</span></div>
 <div class="stat"><b>~9.8k</b><span>tokens of context with an fp8 KV cache in 7.3 GB (reliable recall ~4k)</span></div>
 </div>
@@ -217,15 +217,15 @@
 <h3>Where one forward pass spends its time</h3>
 <span class="tag il">Per forward, ms</span>
 <div class="chart" id="prof"></div>
-<div class="key"><span><i class="sw" style="background:var(--coral)"></i>fp16 activations (about 59 ms total)</span><span><i class="sw" style="background:var(--teal)"></i>W4A8: int8 activations (43.4 ms total)</span></div>
-<p class="cap">Profile from <code>FLUNG_PROFILE=1</code>, ungraphed. Attention (1.1 ms) and element-wise ops (~3.5 ms) were listed only for the fp16 path. The three big matrix multiplies (mlp0, qkv, mlp2) dominate.</p>
+<div class="key"><span><i class="sw" style="background:var(--coral)"></i>fp16 activations (56.7 ms total)</span><span><i class="sw" style="background:var(--teal)"></i>W4A8: int8 activations (35.0 ms total)</span></div>
+<p class="cap">Profile from <code>FLUNG_PROFILE=1</code>, ungraphed. The input projection (0.2 ms) is not shown. The three big matrix multiplies (mlp0, qkv, mlp2) dominate.</p>
 </div>
 
 <div class="card">
 <h3>The big win: 8-bit activations (W4A8)</h3>
-<p style="margin-top:0">Weights are 4-bit; with W4A8 the numbers flowing <i>through</i> the layers are also rounded to 8-bit integers per token, which lets the GPU's int8 tensor cores run roughly twice as fast. I applied it to qkv, proj and mlp0. I left mlp2 in fp16: its input has outlier channels, and putting int8 there alone cut layer-5 cosine vs golden from 0.9997 to 0.9933.</p>
+<p style="margin-top:0">Weights are 4-bit; with W4A8 the numbers flowing <i>through</i> the layers are also rounded to 8-bit integers, which lets the GPU's int8 tensor cores run roughly twice as fast. It applies to qkv, proj, mlp0 and mlp2. mlp2's input has outlier channels, so with one scale per token it had to stay in fp16. Each group of 128 inputs now gets its own scale, which keeps an outlier from crushing the other groups.</p>
 <div class="chart" id="speedup"></div>
-<p class="cap">Fastest-split GEMM timings, unit check at rel. error 8.6e-3 to 9.1e-3 vs fp64: qkv 0.315→0.173 ms, mlp0 0.493→0.331, proj 0.142→0.071, mlp2 0.371→0.170 (that last one is measured, but mlp2 stays fp16 by default). Task evals showed no quality loss, so W4A8 became the default.</p>
+<p class="cap">Time per forward is the ungraphed profile. GEMM unit check: rel. error 6.5e-3 vs fp64 (8.6e-3 to 9.1e-3 with one scale per token). Task evals show no measurable quality loss, so W4A8 is the default. The fp16 tok/s bars come from an earlier build.</p>
 </div>
 
 <div class="grid2">
@@ -317,7 +317,7 @@
 <h3>HumanEval accuracy (%)</h3>
 <div class="chart" id="c-he"></div>
 <div class="key"><span><i class="l"></i>lab 64 steps + ES: 70.7</span><span><i class="l d"></i>lab 32 steps + ES: 70.3</span><span><i class="dm"></i>3-seed mean</span><span><i class="ds"></i>one seed</span></div>
-<p class="cap">Axis runs 62 to 72. Every config sits 1 to 4 points under the lab number, and so does the original bf16 model in my setup. The bf16 row uses the current scorer, which gives the default engine 69.72 instead of 69.51.</p>
+<p class="cap">Axis runs 62 to 72. Every config sits 1 to 4 points under the lab number, and so does the original bf16 model in my setup. The bf16 row uses the current scorer, and so does the default engine's.</p>
 </div>
 
 <div class="card">
@@ -333,16 +333,17 @@
 <div class="tw"><table>
 <tr><th>config</th><th>GSM8K</th><th>HumanEval</th><th>paired HE vs gptq</th><th>fwd/blk GSM8K / HE</th><th>tok/s GSM8K / HE</th><th>peak MB</th></tr>
 <tr><td>gptq s64 (W4A16)</td><td>89.50 (89.5/89.5/89.5)</td><td>68.09 (68.9/66.46/68.9)</td><td>n/a</td><td>21.6 / 16.95</td><td>73.1 / 104.1</td><td>6976</td></tr>
-<tr><td>gptq W4A8 (default)</td><td>88.67 (89.0/87.0/90.0)</td><td>69.51 (68.9/68.9/70.73)</td><td>+1.42 [−0.81, 3.86] p=0.66</td><td>22.6 / 17.43</td><td>103.7 / 147.8</td><td>6978</td></tr>
+<tr><td>W4A8 per-group (default)</td><td>88.33 (88.0/88.5/88.5)</td><td>68.70 (67.68/67.68/70.73)</td><td>+0.61 [−1.83, 3.25] p=1.0</td><td>21.5 / 16.88</td><td>115.0 / 159.6</td><td>6978</td></tr>
+<tr><td>W4A8 per-token (earlier default)</td><td>88.67 (89.0/87.0/90.0)</td><td>69.51 (68.9/68.9/70.73)</td><td>+1.42 [−0.81, 3.86] p=0.66</td><td>22.6 / 17.43</td><td>103.7 / 147.8</td><td>6978</td></tr>
 <tr><td>gptq, stable-stop 6</td><td>89.50 (90.0/89.0/89.5)</td><td>68.29 (71.34/66.46/67.07)</td><td>+0.20 [−1.63, 2.03] p=1.0</td><td>26.14 / 19.99</td><td>63.1 / 84.5</td><td>6976</td></tr>
 <tr><td>gptq s32</td><td>89.50 (89.5/90.0/89.0)</td><td>66.66 (64.63/67.68/67.68)</td><td>not paired (steps differ)</td><td>17.23 / 13.13</td><td>88.4 / 123.4</td><td>6930</td></tr>
 <tr><td>W8 qkv+proj, fp8 KV</td><td>89.83 (88.0/91.0/90.5)</td><td>66.87 (68.29/67.07/65.24)</td><td>−1.22 [−4.67, 2.24] p=0.86</td><td>21.72 / 17.42</td><td>74.3 / 99.6</td><td>6807</td></tr>
 <tr><td>W8 proj + down 18-33, fp8 KV</td><td>89.67 (87.5/90.5/91.0)</td><td>68.09 (68.9/65.85/69.51)</td><td>0.00 [−2.64, 2.64] p=1.0</td><td>21.44 / 17.13</td><td>77.4 / 100.7</td><td>6427</td></tr>
 <tr><td>W8 trunk, fp8 KV, ctx 1024</td><td>not run</td><td>68.90 (69.51/67.68/69.51)</td><td>+0.81 [−3.05, 4.88] p=0.73</td><td>n/a / 15.63</td><td>n/a / 106.9</td><td>7803</td></tr>
-<tr><td>original bf16, my setup (current scorer)</td><td>not run</td><td>66.67 (65.24/66.46/68.29)</td><td>not paired vs gptq; W4A8 vs bf16: +3.05 [−0.61, 6.91] p=0.44</td><td>n/a</td><td>n/a</td><td>n/a</td></tr>
+<tr><td>original bf16, my setup (current scorer)</td><td>not run</td><td>66.67 (65.24/66.46/68.29)</td><td>not paired vs gptq; W4A8 per-group vs bf16: +2.03 [−1.83, 6.1] p=0.71</td><td>n/a</td><td>n/a</td><td>n/a</td></tr>
 <tr><td><b>lab (bf16), 64+ES / 32+ES</b></td><td><b>87.9 / 88.5</b></td><td><b>70.7 / 70.3</b></td><td></td><td></td><td></td><td></td></tr>
 </table></div>
-<p>The plain gptq rows were measured with fp16 activations; the default is now W4A8. On GSM8K, W4A8 vs gptq is −0.83 [−2.17, 0.5], p=0.42.</p>
+<p>The plain gptq rows were measured with fp16 activations; the default is now W4A8. On GSM8K, W4A8 per-group vs gptq is −1.17 [−3.33, 0.67], p=0.55.</p>
 <p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 98.47% / 96.82%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with W4A8 and with fp8 KV.</p>
 </details>
 

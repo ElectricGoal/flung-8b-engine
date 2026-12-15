@@ -143,7 +143,7 @@
   if ((c = $('agree'))) {
     barChart(c, [
       { label: 'W4 RTN', vals: [97.8] },
-      { label: 'W4A8 (default)', vals: [98.47] },
+      { label: 'W4A8 per-token (earlier default)', vals: [98.47] },
       { label: 'W4 GPTQ', vals: [98.6] },
       { label: 'W8 trunk + fp8 KV', vals: [99.54] },
       { label: 'W8 trunk (control)', vals: [99.75] }
@@ -152,29 +152,29 @@
   }
   if ((c = $('prof'))) {
     barChart(c, [
-      { label: 'mlp0 GEMM', vals: [21.1, 11.8] }, { label: 'qkv GEMM', vals: [10.9, 6.6] },
-      { label: 'mlp2 GEMM', vals: [10.0, 9.4] }, { label: 'head GEMM', vals: [4.8, 4.3] },
-      { label: 'proj GEMM', vals: [4.1, 3.0] }, { label: 'sampler', vals: [3.1, 3.7] },
-      { label: 'attention', vals: [1.1, null] }, { label: 'element-wise', vals: [3.5, null] }
+      { label: 'mlp0 GEMM', vals: [20.3, 10.3] }, { label: 'qkv GEMM', vals: [10.5, 5.6] },
+      { label: 'mlp2 GEMM', vals: [9.6, 5.0] }, { label: 'head GEMM', vals: [4.3, 3.8] },
+      { label: 'proj GEMM', vals: [4.0, 2.6] }, { label: 'sampler', vals: [3.3, 3.1] },
+      { label: 'attention', vals: [1.1, 1.0] }, { label: 'element-wise', vals: [3.4, 3.4] }
     ], { max: 22, dec: true, cls: ['c', ''], ticks: [[0, '0 ms'], [5, '5 ms'], [10, '10 ms'], [15, '15 ms'], [22, '22 ms']],
       scale: 'milliseconds per forward pass, 0 to 22 (lower is faster)' });
   }
   if ((c = $('speedup'))) {
-    barChart(c, [{ label: 'ms per forward (lower is better)', vals: [59, 43.4], max: 60 }].map(function (r) { return r; }), { max: 60, cls: ['c', ''], ticks: [[0, '0 ms'], [20, '20<span class="u"> ms</span>'], [40, '40<span class="u"> ms</span>'], [60, '60 ms']], scale: 'milliseconds per forward pass, 0 to 60 (lower is faster)' });
-    barChart(c, [{ label: 'tok/s on HumanEval', vals: [104.1, 147.8] }], { max: 150, cls: ['c', ''], ticks: [[50, ''], [100, '']] });
-    barChart(c, [{ label: 'tok/s on GSM8K', vals: [73.1, 103.7] }], { max: 150, cls: ['c', ''], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [150, '150 tok/s']], scale: 'tokens per second for both tok/s rows, 0 to 150 (higher is faster)' });
+    barChart(c, [{ label: 'ms per forward (lower is better)', vals: [56.7, 35.0], max: 60 }].map(function (r) { return r; }), { max: 60, cls: ['c', ''], ticks: [[0, '0 ms'], [20, '20<span class="u"> ms</span>'], [40, '40<span class="u"> ms</span>'], [60, '60 ms']], scale: 'milliseconds per forward pass, 0 to 60 (lower is faster)' });
+    barChart(c, [{ label: 'tok/s on HumanEval', vals: [104.1, 159.6] }], { max: 160, cls: ['c', ''], ticks: [[50, ''], [100, '']] });
+    barChart(c, [{ label: 'tok/s on GSM8K', vals: [73.1, 115.0] }], { max: 160, cls: ['c', ''], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [160, '160 tok/s']], scale: 'tokens per second for both tok/s rows, 0 to 160 (higher is faster)' });
     c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--coral)"></i>fp16 activations (<code>--no-a8</code>)</span><span><i class="sw" style="background:var(--teal)"></i>W4A8, int8 activations (default)</span>'));
   }
   var names = ['W4A16 (plain GPTQ)', 'W4A8 (default)', 'stable-stop 6', '32 steps', 'W8 qkv+proj, fp8 KV', 'W8 proj + late down, fp8 KV', 'W8 trunk, fp8 KV'];
-  var gsm = [[89.5, [89.5, 89.5, 89.5]], [88.67, [89.0, 87.0, 90.0]], [89.5, [90.0, 89.0, 89.5]], [89.5, [89.5, 90.0, 89.0]], [89.83, [88.0, 91.0, 90.5]], [89.67, [87.5, 90.5, 91.0]], [null, []]];
-  var he = [[68.09, [68.9, 66.46, 68.9]], [69.51, [68.9, 68.9, 70.73]], [68.29, [71.34, 66.46, 67.07]], [66.66, [64.63, 67.68, 67.68]], [66.87, [68.29, 67.07, 65.24]], [68.09, [68.9, 65.85, 69.51]], [68.90, [69.51, 67.68, 69.51]]];
+  var gsm = [[89.5, [89.5, 89.5, 89.5]], [88.33, [88.0, 88.5, 88.5]], [89.5, [90.0, 89.0, 89.5]], [89.5, [89.5, 90.0, 89.0]], [89.83, [88.0, 91.0, 90.5]], [89.67, [87.5, 90.5, 91.0]], [null, []]];
+  var he = [[68.09, [68.9, 66.46, 68.9]], [68.70, [67.68, 67.68, 70.73]], [68.29, [71.34, 66.46, 67.07]], [66.66, [64.63, 67.68, 67.68]], [66.87, [68.29, 67.07, 65.24]], [68.09, [68.9, 65.85, 69.51]], [68.90, [69.51, 67.68, 69.51]]];
   function toRows(d) { return d.map(function (r, i) { return { label: names[i], mean: r[0], seeds: r[1] }; }); }
   if ((c = $('c-gsm'))) dotChart(c, toRows(gsm), { min: 86, max: 92, refs: [87.9, 88.5], ticks: [[86, '86%'], [88, '88%'], [90, '90%'], [92, '92%']], scale: 'accuracy %, 86 to 92 (higher is better; axis does not start at 0)' });
   if ((c = $('c-he'))) dotChart(c, toRows(he).concat({ label: 'original bf16, my setup', mean: 66.67, seeds: [65.24, 66.46, 68.29] }), { min: 62, max: 72, refs: [70.7, 70.3], ticks: [[62, '62%'], [64, '64%'], [66, '66%'], [68, '68%'], [70, '70%'], [72, '72%']], scale: 'accuracy %, 62 to 72 (higher is better; axis does not start at 0)' });
   if ((c = $('c-tps'))) {
-    var tps = [[73.1, 104.1], [103.7, 147.8], [63.1, 84.5], [88.4, 123.4], [74.3, 99.6], [77.4, 100.7], [null, 106.9]];
-    barChart(c, tps.map(function (v, i) { return { label: names[i], vals: v }; }), { max: 150, cls: ['', 'a'], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [150, '150 tok/s']],
-      scale: 'tokens per second, 0 to 150 (higher is faster)' });
+    var tps = [[73.1, 104.1], [115.0, 159.6], [63.1, 84.5], [88.4, 123.4], [74.3, 99.6], [77.4, 100.7], [null, 106.9]];
+    barChart(c, tps.map(function (v, i) { return { label: names[i], vals: v }; }), { max: 160, cls: ['', 'a'], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [160, '160 tok/s']],
+      scale: 'tokens per second, 0 to 160 (higher is faster)' });
   }
 
   /* ---------- 4. layer-by-layer check sweep ---------- */
@@ -211,7 +211,7 @@
     var parts = {};
     Array.prototype.forEach.call(clone.querySelectorAll('.part'), function (g) { parts[g.getAttribute('data-k')] = g; });
     // gauge: [label, max]; per step: [bar value or null, shown text, note]
-    var G = [['Weights', 18], ['Per forward', 60], ['Speed', 150], ['HumanEval', 100], ['Context', 10000], ['Fwd/block', 64]];
+    var G = [['Weights', 18], ['Per forward', 60], ['Speed', 180], ['HumanEval', 100], ['Context', 10000], ['Fwd/block', 64]];
     var D = '–';
     var steps = [
       { t: 'The original model in bf16', x: 'The checkpoint is 18 GB in bf16. My GPU has 8 GB of VRAM, so as it ships it does not even load. The lab\'s published bf16 scores are the bar I have to match.',
@@ -219,9 +219,9 @@
       { t: 'Precompute the modulation', x: 'The adaLN shift, scale and gate depend only on the step number, not on the tokens. So I compute them once, offline, for every step: 2.62B parameters (29% of the model) leave the GPU, replaced by a table of about 94 MB for 64 steps.',
         hot: ['mod', 'ln1', 'ln2', 'proj', 'mlp2'], g: [[null, '−2.62B params', 'table ~94 MB for 64 steps'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, '']] },
       { t: '4-bit trunk (GPTQ), 8-bit head', x: 'qkv, proj, mlp0 and mlp2 in every block are rounded to 4 bits in groups of 128 with GPTQ. The output head and input projection stay at 8 bits, because a 4-bit head hurt agreement with bf16. The engine file is 4.61 GB.',
-        hot: ['qkv', 'proj', 'mlp0', 'mlp2', 'trunk'], keep: ['head', 'inproj'], g: [[4.61, '4.61 GB', 'engine file; 4565 MB in VRAM'], [59, '~59 ms', 'fp16 activations'], [104, '104 tok/s', 'HumanEval prompts; GSM8K 73 tok/s'], [68.1, '68.1', 'GSM8K 89.5'], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
-      { t: 'Int8 activations (W4A8)', x: 'qkv, proj and mlp0 now also take 8-bit activations, so they run on int8 tensor cores. mlp2 stays fp16 because its input has outlier channels. A forward drops from ~59 to 43.4 ms, about 1.4× the throughput, with quality within noise.',
-        hot: ['qkv', 'proj', 'mlp0'], keep: ['mlp2'], g: [[4.61, '4.61 GB', 'engine file'], [43.4, '43.4 ms', 'was ~59 ms'], [148, '148 tok/s', 'HumanEval prompts; GSM8K 104 tok/s'], [69.5, '69.5', 'GSM8K 88.7'], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
+        hot: ['qkv', 'proj', 'mlp0', 'mlp2', 'trunk'], keep: ['head', 'inproj'], g: [[4.61, '4.61 GB', 'engine file; 4565 MB in VRAM'], [56.7, '56.7 ms', 'fp16 activations'], [104, '104 tok/s', 'HumanEval prompts; GSM8K 73 tok/s'], [68.1, '68.1', 'GSM8K 89.5'], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
+      { t: 'Int8 activations (W4A8)', x: 'qkv, proj, mlp0 and mlp2 now also take 8-bit activations, so they run on int8 tensor cores. Each group of 128 inputs gets its own scale, which contains the outlier channels in mlp2. A forward drops from 56.7 to 35.0 ms, with quality within noise.',
+        hot: ['qkv', 'proj', 'mlp0', 'mlp2'], g: [[4.61, '4.61 GB', 'engine file'], [35.0, '35.0 ms', 'was 56.7 ms'], [160, '160 tok/s', 'HumanEval prompts; GSM8K 115 tok/s'], [68.7, '68.7', 'GSM8K 88.3'], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
       { t: 'fp8 KV cache (optional)', x: 'The KV cache is what limits context on 8 GB. Storing it as 8-bit floats halves it, from ~0.49 to ~0.24 MB per token, so the context that fits grows from ~4.7k to ~9.8k tokens.',
         hot: ['kv', 'attn', 'clean'], g: [[4.61, '4.61 GB', 'engine file'], [null, D, ''], [null, D, ''], [null, D, ''], [9800, '~9.8k', 'tokens in 7.3 GB, fp8 KV (was ~4.7k)'], [null, D, '']] },
       { t: 'CUDA graphs and a GPU sampler', x: 'Every step has the same shape, so the whole forward is captured once as a CUDA graph and launched as one unit. The sampler runs on the GPU too, and the clean estimate gathers only the few embedding rows inside the top-p nucleus, with a full multiply as fallback.',
