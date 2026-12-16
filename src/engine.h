@@ -74,6 +74,7 @@ class Engine {
   int lin(const half* A, const QLinear& W, int splits, int op);
   float *h_, *c_, *logits_, *x_, *x0_, *z_, *kw_;
   int *kidx_, *kcnt_, *argmax_, *ids_dev_;
+  unsigned long long* ckey_;
   int *ids_host_ = nullptr, *cnt_host_ = nullptr;
   float2* rope_;
   FwdParams* params_;

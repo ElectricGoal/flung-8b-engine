@@ -158,6 +158,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   kidx_ = dalloc<int>(static_cast<size_t>(BLK) * kcap_);
   kw_ = dalloc<float>(static_cast<size_t>(BLK) * kcap_);
   kcnt_ = dalloc<int>(BLK);
+  ckey_ = dalloc<unsigned long long>(static_cast<size_t>(BLK) * (V_ / 128));
   argmax_ = dalloc<int>(BLK);
   ids_dev_ = dalloc<int>(BLK);
   params_ = dalloc<FwdParams>(1);
@@ -188,7 +189,7 @@ Engine::~Engine() {
   for (auto g : graph_)
     if (g) cudaGraphExecDestroy(g);
   for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, a4_.a, a4_.sa, a4_.sm, a4_.t, a4_.th, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
-                                              kw_, kcnt_, argmax_, ids_dev_, rope_, params_})
+                                              kw_, kcnt_, ckey_, argmax_, ids_dev_, rope_, params_})
     cudaFree(p);
   cudaFreeHost(ids_host_);
   cudaFreeHost(cnt_host_);
@@ -421,7 +422,7 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
       CK(cudaEventCreate(&e1));
       CK(cudaEventRecord(e0, st_));
     }
-    clean_estimate(logits_, head_bias_, V_, cfg.temperature, cfg.top_p, argmax_, kidx_, kw_, kcnt_, kcap_, embed_, x0_, st_);
+    clean_estimate(logits_, head_bias_, V_, cfg.temperature, cfg.top_p, argmax_, kidx_, kw_, kcnt_, kcap_, embed_, x0_, ckey_, st_);
     if (profile) {
       float ms = 0;
       CK(cudaEventRecord(e1, st_));

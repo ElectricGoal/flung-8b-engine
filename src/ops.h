@@ -21,4 +21,5 @@ void noise(float* z, unsigned long long seed, unsigned draw, cudaStream_t st);
 void backtrack(float* x, const float* z, const float* hint, half* xin, float a, float sd, int n, cudaStream_t st);
 void arrival(float* x, const float* x0, const float* z, float tn, cudaStream_t st);
 void clean_estimate(const float* logits, const float* bias, int V, float temperature, float top_p, int* argmax,
-                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, cudaStream_t st);
+                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, unsigned long long* ckey,
+                    cudaStream_t st);  // ckey: scratch [128, V/128]
