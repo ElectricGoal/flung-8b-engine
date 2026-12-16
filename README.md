@@ -104,7 +104,8 @@ Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have 
 
 | | GPTQ v1 (default) | GPTQ v2 | SVDQ |
 |---|---|---|---|
-| Folder on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) | `gptq/`, ready-made as `flung8b_gptq.eng` | `gptq_v2/` | `svdq/` |
+| Engine file on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) | `flung8b_gptq.eng` (4.61 GB) | `flung8b_gptq_v2.eng` (4.61 GB) | `flung8b_svdq.eng` (5.28 GB) |
+| Weights only, for converting | `gptq/` | `gptq_v2/` | `svdq/` |
 | Calibrated on | 6 prompts, 2 of them GSM8K training questions | 256 prompts (general, math, code), none from a benchmark used here | same 256 prompts |
 | Activations | int8 | int8 | int4, plus a rank-128 fp16 branch |
 | HumanEval / GSM8K | 68.7 / 88.3 | 65.9 / 89.3 | 65.2 / 89.5 |
@@ -115,25 +116,34 @@ Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have 
 
 The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. Only v1 was measured on the RTX 4060. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
 
-To use v2 or SVDQ, convert it yourself. You need the original model and tokenizer from Option B above:
+To use v2 or SVDQ, download the engine file. You also need the tokenizer from Option A above:
+
+```sh
+hf download ElectricGoal/flung-8b-engine flung8b_gptq_v2.eng --local-dir out
+python tools/flung "..." --engine out/flung8b_gptq_v2.eng
+
+# not tested on an 8 GB card; by the L4 numbers it needs --kv-fp8 or a lower --ctx there
+hf download ElectricGoal/flung-8b-engine flung8b_svdq.eng --local-dir out
+python tools/flung "..." --engine out/flung8b_svdq.eng --kv-fp8
+```
+
+Or convert it yourself, with the original model from Option B:
 
 ```sh
 # GPTQ v2 (5.4 GB download)
 hf download ElectricGoal/flung-8b-engine --include "gptq_v2/*" --local-dir golden/quant
-python tools/convert.py models/flung-8b out/flung8b_v2.eng --gptq golden/quant/gptq_v2
+python tools/convert.py models/flung-8b out/flung8b_gptq_v2.eng --gptq golden/quant/gptq_v2
 
-# SVDQ (6 GB download). On an 8 GB card add --kv-fp8 or lower --ctx when running it
+# SVDQ (6 GB download)
 hf download ElectricGoal/flung-8b-engine --include "svdq/*" --local-dir golden/quant
 python tools/convert.py models/flung-8b out/flung8b_svdq.eng --svdq golden/quant/svdq
 ```
-
-Run one with `python tools/flung "..." --engine out/flung8b_v2.eng`.
 
 ## Where the files are
 
 | File | Where to get it |
 |---|---|
-| Engine files `flung8b_gptq.eng` (default), `flung8b_w8.eng` (8-bit control) | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) |
+| Engine files `flung8b_gptq.eng` (default), `flung8b_gptq_v2.eng`, `flung8b_svdq.eng`, `flung8b_w8.eng` (8-bit control) | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) |
 | 4-bit weights `gptq/`, `gptq_v2/`, `svdq/` | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main) |
 | Original model, its code and tokenizer | [black-forest-labs/flung-8b](https://huggingface.co/black-forest-labs/flung-8b) |
 | Every benchmark reply | this repo, `eval/results/` |

@@ -90,7 +90,8 @@ the [README](README.md#weight-versions) has the download and convert commands. T
 
 | | GPTQ v1 (default) | GPTQ v2 | SVDQ |
 |---|---|---|---|
-| folder on Hugging Face | `gptq/` | `gptq_v2/` | `svdq/` |
+| engine file on Hugging Face | `flung8b_gptq.eng` | `flung8b_gptq_v2.eng` | `flung8b_svdq.eng` |
+| weights only | `gptq/` | `gptq_v2/` | `svdq/` |
 | weights | 4-bit, groups of 128 | 4-bit, groups of 128 | 4-bit, groups of 64, plus a rank-128 fp16 branch |
 | activations | int8, groups of 128 | int8, groups of 128 | int4, groups of 64 |
 | calibration prompts | 6, written by hand: 2 chat, 2 code, 2 math | 256: 128 general, 64 math, 64 code | same 256 as v2 |
@@ -159,6 +160,9 @@ style. That is why it was replaced.
 ### Files and how to repeat it
 - Replies: `eval/results/engine_l4_<version>_<task>_s64.jsonl`, with `<version>` one of `gptq`, `gptq_v2`, `svdq`, `gptq_bench`,
   `gptq_general`, `svdq_bench` (the last three are the other calibration data). Table: `python eval/compare.py --task mbpp l4_gptq l4_gptq_v2 l4_svdq`.
+- The published `flung8b_gptq_v2.eng` and `flung8b_svdq.eng` were converted again after the benchmark, on another CPU. The 4-bit layers are
+  identical to the benchmarked ones; in the embedding and modulation tables up to 0.2% of the fp16 values differ in the last digit.
+  These two files themselves were not benchmarked.
 - Layer errors: `golden/quant/refit/layer_error_<version>.jsonl`.
 - Make the weights (a GPU with about 20 GB of VRAM and about 110 GB of disk):
 

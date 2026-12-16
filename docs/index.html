@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612162100">
+<link rel="stylesheet" href="style.css?v=202612162210">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612162100" defer></script>
+<script src="app.js?v=202612162210" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -450,7 +450,8 @@
 <tr><td>All 764 questions, compared to v1</td><td>–</td><td>−0.7 points (−2.2 to +0.8)</td><td>0.0 points (−1.7 to +1.7)</td></tr>
 <tr><td>Time per forward pass, MBPP</td><td>30.1 ms</td><td>29.8 ms</td><td>36.6 ms</td></tr>
 <tr><td>GPU memory</td><td>7038 MB</td><td>7038 MB</td><td>7724 MB</td></tr>
-<tr><td>Download</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq">gptq/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq_v2">gptq_v2/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/svdq">svdq/</a></td></tr>
+<tr><td>Ready to run</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq_v2.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_svdq.eng">5.28 GB file</a></td></tr>
+<tr><td>Weights only</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq">gptq/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq_v2">gptq_v2/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/svdq">svdq/</a></td></tr>
 </table></div>
 <ul class="dul">
 <li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>

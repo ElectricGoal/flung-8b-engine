@@ -81,7 +81,7 @@ comparisons and speed are in [RESULTS.md](../RESULTS.md#weight-versions-gptq-v1-
 | l4_gptq_v2 | 65.85 | 89.33 | 67.00 | 86.17 |
 | l4_svdq | 65.24 | 89.50 | 67.17 | 88.83 |
 
-Reproduce: `python eval/engine_eval.py --bin build/flung_engine --engine out/flung8b_v2.eng --tag l4_gptq_v2 --task mbpp --steps 64` (add `--he-all` for HumanEval), then
+Reproduce: `python eval/engine_eval.py --bin build/flung_engine --engine out/flung8b_gptq_v2.eng --tag l4_gptq_v2 --task mbpp --steps 64` (add `--he-all` for HumanEval), then
 `python eval/compare.py --task mbpp l4_gptq l4_gptq_v2 l4_svdq`. The `peak_vram_mb` of `l4_gptq` on HumanEval (14073) is twice the real
 value, most likely because two engines were loaded at that moment; every other run shows 7038.
 
