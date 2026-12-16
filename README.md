@@ -100,7 +100,7 @@ build/flung_engine out/flung8b.eng [--steps 64|32] [--seed N] [--max-new N] [--c
 
 ## Weight versions
 
-Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have a reason not to: the others are not measurably better, and SVDQ is slower.
+Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have a reason not to: the others do not score measurably better. SVDQ is the fastest on the RTX 4060 but needs 0.7 GB more VRAM.
 
 | | GPTQ v1 (default) | GPTQ v2 | SVDQ |
 |---|---|---|---|
@@ -111,10 +111,11 @@ Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have 
 | HumanEval / GSM8K | 68.7 / 88.3 | 65.9 / 89.3 | 65.2 / 89.5 |
 | MBPP / SVAMP | 68.3 / 86.0 | 67.0 / 86.2 | 67.2 / 88.8 |
 | All 764 problems, minus v1 (95% CI) | | -0.7 (-2.2 to +0.8) | 0.0 (-1.7 to +1.7) |
-| Speed on an L4, MBPP / SVAMP | 128 / 129 tok/s | 127 / 132 tok/s | 80 / 105 tok/s |
+| Speed on the RTX 4060 | 33.3 ms per forward | same as v1 | 27.9 ms per forward |
+| Speed on an L4 with the earlier engine, MBPP / SVAMP | 128 / 129 tok/s | 127 / 132 tok/s | 80 / 105 tok/s |
 | VRAM on an L4 | 7038 MB | 7038 MB | 7724 MB |
 
-The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. Only v1 was measured on the RTX 4060. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
+The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. v2 itself was not run on the RTX 4060. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
 
 To use v2 or SVDQ, download the engine file. You also need the tokenizer from Option A above:
 
@@ -166,7 +167,7 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 
 | Path | Contents |
 |---|---|
-| `src/` | CUDA/C++ runtime: GEMMs (`gemm.cu`, `gemm_a8.cu`, `gemm_a4.cu` for SVDQ), attention, ops, sampler, engine, `main.cpp` (`flung_engine`) |
+| `src/` | CUDA/C++ runtime: GEMMs (`gemm.cu`, `gemm_a8.cu`, `gemm_a4.cu` for SVDQ, `head.cu` for the output head), attention, ops, sampler, engine, `main.cpp` (`flung_engine`) |
 | `tools/` | `convert.py` (checkpoint -> engine file), `check_convert.py`, `flung` (chat CLI) |
 | `tests/` | GEMM unit test, kernel parity, golden replay, benchmarks and profiling helpers |
 | `eval/` | GSM8K / HumanEval / MBPP / SVAMP harness and recorded results, see [eval/README.md](eval/README.md) |
@@ -193,7 +194,7 @@ Test scripts pass extra args to `flung_engine`, so they run W4A8 unless given `-
 
 ## Limitations
 
-- Built and tuned on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. It also runs on an NVIDIA L4 (sm_89, CUDA 13.0), where GPTQ v2 and SVDQ were measured. Nothing else is tested.
+- Built and tuned on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. It also runs on an NVIDIA L4 (sm_89, CUDA 13.0), where the weight versions were compared. Nothing else is tested.
 - HumanEval is about 2 pt under the lab number for W4A8 (3-seed mean, within seed noise of the earlier per-token version). The original bf16 model is also under it in my setup (68.9 vs 70.7), so quantization does not explain the gap. The lab's exact prompt and extraction are not published, so I could not close it.
 - W4 free-run trajectories diverge from bf16 earlier than a W8 trunk does, and throughput swings with when the stable-stop rule fires.
 - Some HumanEval failures are garbled code (for example `range(1 1)`). The original bf16 model does this too.

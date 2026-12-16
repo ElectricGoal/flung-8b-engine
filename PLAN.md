@@ -93,3 +93,4 @@ Linear `L` (bits 4|8 quantized, 16 = fp16 passthrough):
   (`(q - zero) * scale` is stored as `q * scale + min` with `min = -zero * scale` in fp16).
 - `--svdq DIR` (SVDQ weights): `header.linears[L]` also has `abits` (4) and `rank`, groups are 64, and the linear gets `L.inv_smooth`
   f32 [K] and `L.down` / `L.up`, the fp16 low-rank branch in 16-bit fragments. Codes are packed for m16n8k64, see `src/gemm_a4.cu`.
+  At load the engine repacks `scale`/`min` into fragment order with 4-bit zeros and pairs the gate and value columns of `mlp.0`; the file does not change.

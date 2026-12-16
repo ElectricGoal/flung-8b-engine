@@ -140,10 +140,51 @@ MBPP and SVAMP, run on the same L4. v1's HumanEval and GSM8K runs were on anothe
 | GPTQ v2 | 29.8 / 30.1 | 126.5 / 131.5 | 18.99 / 21.59 | 7038 MB | 4.61 GB |
 | SVDQ | 36.6 / 37.5 | 80.4 / 104.5 | 18.14 / 22.54 | 7724 MB | 5.28 GB |
 
-- SVDQ is slower because reading the 4-bit weights is what takes the time, so int4 activations save little, while the fp16
-  branch adds work.
-- v2 and SVDQ were not run on the RTX 4060. By the L4 number, SVDQ needs about 0.7 GB more than v1, so on an 8 GB card plan on
-  `--kv-fp8` or a smaller `--ctx`.
+- SVDQ was slower in this engine because reading the 4-bit weights takes most of the time, so int4 activations saved little, while the
+  fp16 branch added work. The next section fixes that. The new engine was not timed on the L4.
+- SVDQ needs about 0.7 GB more than v1, so on an 8 GB card use `--kv-fp8` or a smaller `--ctx` if other programs need VRAM.
+
+### Faster engine (branch `exp/svdq-speed`)
+The speed table above is the engine before this change. RTX 4060 laptop, graphed ms/forward, gsm8k0, stop rule off, fp8 KV, median of 7
+runs alternating old and new (old = 26bbea0):
+
+| | old | new | |
+|---|---|---|---|
+| SVDQ | 40.7 | 27.9 | -32% |
+| GPTQ v1 | 36.9 | 33.3 | -10% |
+
+Same engine files. SVDQ is now the faster format on this GPU. VRAM is unchanged: SVDQ needs 7650 MB at ctx 4096 with fp16 KV.
+
+Scores of the new engine on the RTX 4060 against the L4 runs above (tags `fast_svdq`, `fast_gptq`, binary 58e854cd, 64 steps, same 3 seeds):
+
+| | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems, new minus old |
+|---|---|---|---|---|---|
+| SVDQ | 65.44 (64.63/68.29/63.41) | 88.17 (88.5/90.0/86.0) | 65.83 (65.0/66.5/66.0) | 88.00 (89.5/87.5/87.0) | -0.87 [-2.01, 0.22] p=0.35 |
+| GPTQ v1 | 68.90 (67.68/67.68/71.34) | 89.17 (87.5/89.5/90.5) | 67.67 (67.0/67.5/68.5) | 84.83 (85.5/84.5/84.5) | -0.22 [-1.0, 0.52] p=1.0 |
+
+- No measurable loss, but the SVDQ range does not rule out a loss of up to 2 points.
+- So I also compared SVDQ per step on the bf16 reference's own inputs (8 golden runs of 4 prompts, 187 steps). Argmax agreement with bf16: old
+  93.18%, new 93.15%, difference -0.03 [-0.33, 0.26]. Relative x0 error: 0.217 old, 0.210 new. The int8 head alone changes agreement by -0.02 [-0.06, 0.03].
+
+What [Nunchaku](https://github.com/nunchaku-ai/nunchaku) does that carried over: data stored in tensor-core register order, the low-rank
+branch merged into the quantize and GEMM kernels. What is different here: a block is only 128 tokens, so reading the weights from DRAM
+limits the speed, and most changes are about touching memory less.
+
+| change | effect |
+|---|---|
+| Weights, scales and int4 activations go straight to registers: no shared memory, no barriers | SVDQ 41.9 -> 33.0 ms, all of the first four rows |
+| `V x` is summed while x is quantized, `U (V x)` at the end of the GEMM | no extra passes over the activations |
+| Zero points packed to 4 bits at load (lossless) and applied as extra ranks | 4 -> 2.5 bytes read per weight group |
+| LN + modulation computed inside the quantize kernel | two kernels per layer less |
+| SwiGLU at the end of the mlp0 GEMM, gate and value columns paired at load | 2.5 MB written instead of 9.8 MB, which did not fit in the L2 next to the weights |
+| Output head on int8 tensor cores (`head.cu`), for both formats | 4.1 -> 2.8 ms |
+| Sampler reads only the vocabulary chunks that can hold a kept token | 3.4 -> 0.1 ms, same output on the same logits |
+
+Tried, no gain: prefetching weights one step ahead, other tile shapes and register counts, more K splits, `prefetch` instructions (they do
+not bring data into the L2 on this GPU), and a second kernel that loads weights ahead of the GEMM (it hung).
+
+The laptop GPU reaches about 80 C and lowers its clock, so single runs vary by 5-10%: compare alternating runs only.
+Engine files with a low-rank branch on int8-activation linears are no longer supported; none was published.
 
 ### Other calibration data I tried
 Same two methods, other prompts. Not recommended, listed so the choice above is visible.
