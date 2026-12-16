@@ -8,8 +8,8 @@ cd "$(dirname "$0")/.."
 base=$1; f=$2; o=${3:-$f}; new=${4:-build/flung_engine}
 steps=$(python3 -c "import json;print(json.load(open('$f/meta.json'))['steps'])")
 run() {  # tag bin env opts
-  timeout 110 flock /tmp/flung-gpu.lock env $3 $2 out/flung8b.eng --steps $steps --max-new 128 --no-a8 $4 \
-    --force $f/force.raw --step-dump $o/sc_$1.bin < $f/ids.txt > /dev/null 2>&1
+  flock /tmp/flung-gpu.lock timeout 110 env $3 $2 out/flung8b.eng --steps $steps --max-new 128 --no-a8 $4 \
+    --force $f/force.raw --step-dump $o/sc_$1.bin < $f/ids.txt > /dev/null 2> $o/sc_$1.err || { echo "$1 failed, see $o/sc_$1.err"; exit 1; }
 }
 for c in "def;;" "t15;;--temperature 1.5" "p1;;--top-p 1.0" "cap4;FLUNG_NUCLEUS_CAP=4;"; do
   IFS=';' read -r tag env opts <<< "$c"

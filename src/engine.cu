@@ -114,6 +114,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   head_ = lin("output_head.proj");
   head_.acc16 = acc16 && getenv("FLUNG_HEAD_ACC32") == nullptr;
   head_bias_ = static_cast<const float*>(ptr("output_head.bias"));
+  head_a8_ = a8_ && head_.acc16 && head_.bits == 8 && !head_.abits;  // --no-a8, --acc32: the fp16 head
   mod_ = static_cast<const half*>(ptr("mod." + tab));
   mod_clean_ = static_cast<const half*>(ptr("mod.clean"));
   for (int l = 0; l < L_; l++) {
@@ -158,7 +159,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   kidx_ = dalloc<int>(static_cast<size_t>(BLK) * kcap_);
   kw_ = dalloc<float>(static_cast<size_t>(BLK) * kcap_);
   kcnt_ = dalloc<int>(BLK);
-  ckey_ = dalloc<unsigned long long>(static_cast<size_t>(BLK) * (V_ / 128));
+  ckey_ = dalloc<unsigned long long>(static_cast<size_t>(BLK) * (V_ / VCHUNK));
   argmax_ = dalloc<int>(BLK);
   ids_dev_ = dalloc<int>(BLK);
   params_ = dalloc<FwdParams>(1);
@@ -277,7 +278,13 @@ void Engine::forward(bool head, FILE* dump) {
   if (head) {
     final_ln(h_, act_, st_);
     mark("final_ln");
-    gemm(act_, head_, logits_, 1, st_);
+    if (head_a8_) {
+      quant_act(act_, D, qa_, sa_, ag_, st_);
+      head_a8(qa_, sa_, ag_, head_, head_bias_, logits_, ckey_, st_);
+    } else {
+      gemm(act_, head_, logits_, 1, st_);
+      chunk_max(logits_, head_bias_, V_, ckey_, st_);
+    }
     mark("gemm_head");
     dump_h(logits_, static_cast<size_t>(BLK) * V_);
   }

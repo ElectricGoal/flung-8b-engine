@@ -1,5 +1,6 @@
 // Sampler kernels: Philox noise, SDE backtrack, sparse top-p clean estimate, arrival.
 #include "common.h"
+#include "mma.cuh"
 #include "ops.h"
 
 namespace {
@@ -51,25 +52,20 @@ __global__ void arrival_kernel(float* __restrict__ x, const float* __restrict__ 
 
 // ---------------------------------------------------------------- top-p clean estimate
 constexpr int NT = 1024, NB = 2048, BCAP = 2048;
-constexpr int CH = 128, MAXC = 2048;  // vocab chunks with a precomputed max (V % 128 == 0, as for the head GEMM)
+constexpr int CH = VCHUNK, MAXC = 2048;  // vocab chunks with a precomputed max key (from the head or chunk_max)
 constexpr float DMAX = 32.f;
 constexpr float HSCALE = 1099511627776.f;  // 2^40  // bins cover (max - l)/T in [0, 32); mass beyond is < 152k * e^-32
 
 __device__ __forceinline__ int bin_of(float d) { return min(static_cast<int>(d * (NB / DMAX)), NB); }
 
-// (ordered float bits << 32) | ~idx: the max key is the max value, lowest index on ties
-__device__ __forceinline__ unsigned long long max_key(float x, int v) {
-  uint32_t u = __float_as_uint(x);
-  u = (u & 0x80000000u) ? ~u : (u | 0x80000000u);
-  return (static_cast<unsigned long long>(u) << 32) | (0xffffffffu - v);
-}
 __device__ __forceinline__ float key_val(unsigned long long k) {
   const uint32_t u = static_cast<uint32_t>(k >> 32);
   return __uint_as_float((u & 0x80000000u) ? (u & 0x7fffffffu) : ~u);
 }
 
-// Max key of logits + bias per (row, 128-token chunk), one warp per chunk. Every token's d = (mx - l)/T, so its bin, is
-// at least that of its chunk's max, which lets the nucleus kernel skip chunks that cannot hold a kept or histogram token.
+// Max key of logits + bias per (row, 128-token chunk), one warp per chunk (the W8A8 head writes these in its epilogue).
+// Every token's d = (mx - l)/T, so its bin, is at least that of its chunk's max, which lets the nucleus kernel skip
+// chunks that cannot hold a kept or histogram token.
 __global__ void chunk_max_kernel(const float* __restrict__ logits, const float* __restrict__ bias, int V,
                                  unsigned long long* __restrict__ ckey) {
   const int nc = V / CH, c = blockIdx.x * 8 + (threadIdx.x >> 5), r = blockIdx.y, v = c * CH + (threadIdx.x & 31) * 4;
@@ -323,14 +319,16 @@ void backtrack(float* x, const float* z, const float* hint, half* xin, float a, 
 void arrival(float* x, const float* x0, const float* z, float tn, cudaStream_t st) {
   arrival_kernel<<<BLK * D / 256, 256, 0, st>>>(x, x0, z, tn);
 }
+void chunk_max(const float* logits, const float* bias, int V, unsigned long long* ckey, cudaStream_t st) {
+  chunk_max_kernel<<<dim3((V / CH + 7) / 8, BLK), 256, 0, st>>>(logits, bias, V, ckey);
+}
 void clean_estimate(const float* logits, const float* bias, int V, float temperature, float top_p, int* argmax,
-                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, unsigned long long* ckey,
+                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, const unsigned long long* ckey,
                     cudaStream_t st) {
   if (V % CH || V / CH > MAXC) {
     fprintf(stderr, "clean_estimate: V=%d must be a multiple of %d and at most %d\n", V, CH, CH * MAXC);
     exit(1);
   }
-  chunk_max_kernel<<<dim3((V / CH + 7) / 8, BLK), 256, 0, st>>>(logits, bias, V, ckey);
   nucleus_kernel<<<BLK, NT, 0, st>>>(logits, bias, ckey, V, 1.f / temperature, top_p, argmax, kidx, kw, kcnt, cap);
   x0_kernel<<<dim3(D / 256, BLK), 256, 0, st>>>(E, kidx, kw, kcnt, cap, logits, bias, V, 1.f / temperature, top_p, x0);
 }
