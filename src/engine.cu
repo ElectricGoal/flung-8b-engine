@@ -157,7 +157,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   h_ = dalloc<float>(BLK * D);
   if (has_svdq) {
     a4_ = {dalloc<uint32_t>(BLK * FF / 8), dalloc<float>(BLK * (FF / 64) * 2), dalloc<half>(BLK * ((FF / 64 + 15) / 16 * 16)),
-           dalloc<int>(BLK * BLK)};
+           dalloc<int>(BLK * BLK), dalloc<half2>(BLK * BLK / 2)};
     stats_ = dalloc<float2>(BLK);
   }
   const size_t csz = std::max({SPLIT_QKV * 3 * D, SPLIT_PROJ * D, SPLIT_MLP0 * 2 * FF, SPLIT_MLP2 * D, SPLIT_SCP * D});
@@ -200,7 +200,7 @@ Engine::~Engine() {
   }
   for (auto g : graph_)
     if (g) cudaGraphExecDestroy(g);
-  for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, a4_.a, a4_.sa, a4_.sm, a4_.t, stats_, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
+  for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, a4_.a, a4_.sa, a4_.sm, a4_.t, a4_.vx, stats_, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
                                               kw_, kcnt_, ckey_, argmax_, ids_dev_, rope_, params_})
     cudaFree(p);
   cudaFreeHost(ids_host_);

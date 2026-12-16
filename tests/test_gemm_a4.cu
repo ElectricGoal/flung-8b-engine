@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
   float* dc;
   void* S;
   uint32_t* Z;
-  CK(cudaMalloc(&b.a, 64ull * k)); CK(cudaMalloc(&b.sa, 4ull * k * 4)); CK(cudaMalloc(&b.sm, 128ull * (k / 64 + 15) * 2)); CK(cudaMalloc(&b.t, 128ull * 128 * 4)); CK(cudaMalloc(&dc, got.size() * 4));
+  CK(cudaMalloc(&b.a, 64ull * k)); CK(cudaMalloc(&b.sa, 4ull * k * 4)); CK(cudaMalloc(&b.sm, 128ull * (k / 64 + 15) * 2)); CK(cudaMalloc(&b.t, 128ull * 128 * 4)); CK(cudaMemset(b.t, 0, 128ull * 128 * 4)); CK(cudaMalloc(&b.vx, 128ull * 128 * 2)); CK(cudaMalloc(&dc, got.size() * 4));
   CK(cudaMalloc(&S, static_cast<size_t>(k) / 64 * n * 2)); CK(cudaMalloc(&Z, static_cast<size_t>(k) / 64 * n / 2));
   pack_scales_a4(s, m, S, Z, n, k, 0);
   L.S = S, L.Z = Z;

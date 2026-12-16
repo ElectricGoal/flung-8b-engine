@@ -43,7 +43,8 @@ struct A4Scratch {
   uint32_t* a;  // [K/64][8][32][4] int4 activations in mma fragment order
   float* sa;    // [K/64][8][8][4] group scales
   half* sm;     // [K/1024 rounded up][8][32][8] scale * code sum, fragment order
-  int* t;       // [128, 128] V x in fixed point
+  int* t;       // [128, 128] V x in fixed point, zero between uses
+  half2* vx;    // [8][8][32][4] V x, fragment order
 };
 
 // Per-forward parameters read by kernels from device memory, so one captured graph serves every step.

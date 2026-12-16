@@ -151,13 +151,21 @@ __global__ void __launch_bounds__(MF * 32)
   }
 }
 
+// V x as fp16 fragments, once instead of in every GEMM block; leaves t zeroed for the next prep_kernel.
+__global__ void v_x_kernel(int* __restrict__ t, half2* __restrict__ vx) {
+  const int lane = threadIdx.x & 31, i = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;  // i: [VR/16][MF][4 words]
+  int* p = t + i * 64 + lane;
+  vx[(i >> 2) * 128 + lane * 4 + (i & 3)] = __floats2half2_rn(p[0] * (1.f / T_FIX), p[32] * (1.f / T_FIX));
+  p[0] = p[32] = 0;
+}
+
 // ---------------------------------------------------------------- y = R z + U t
 // C: [splits][128][N] fp32, or with GLU (one split, W from pair_glu) silu(y[:, :N/2]) * y[:, N/2:] as [128][N/2] fp16
 template <bool GLU>
 __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
     gemm_a4_kernel(const uint4* __restrict__ A, const float4* __restrict__ Sa, const uint4* __restrict__ Sm,
                    const uint4* __restrict__ W, const uint4* __restrict__ S, const uint32_t* __restrict__ Z,
-                   const int* __restrict__ T, const uint4* __restrict__ U, void* __restrict__ C, int N, int K, int rank, int per) {
+                   const uint4* __restrict__ T, const uint4* __restrict__ U, void* __restrict__ C, int N, int K, int rank, int per) {
   const int lane = threadIdx.x & 31, m0 = (threadIdx.x >> 5) * MW, g = lane >> 2, tq = lane & 3, nb = blockIdx.x, KG = K / G4;
   const int k0 = blockIdx.y * per, last = min(KG, k0 + per) - 1;
   W += static_cast<size_t>(nb) * KG * 64, S += static_cast<size_t>(nb) * KG * 4, Z += static_cast<size_t>(nb) * KG * 4;
@@ -232,12 +240,8 @@ __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
       const uint4 b01 = u[0], b23 = u[1];
 #pragma unroll
       for (int mf = 0; mf < MW; mf++) {
-        uint32_t a[4];
-#pragma unroll
-        for (int i = 0; i < 4; i++) {
-          const int* p = T + ((ks * MF + m0 + mf) * 8 + i * 2) * 32 + lane;
-          a[i] = h2u(__floats2half2_rn(static_cast<float>(p[0]) * (1.f / T_FIX), static_cast<float>(p[32]) * (1.f / T_FIX)));
-        }
+        const uint4 q = T[(ks * MF + m0 + mf) * 32 + lane];
+        const uint32_t a[4] = {q.x, q.y, q.z, q.w};
         mma16816(acc[mf][0], a, b01.x, b01.y), mma16816(acc[mf][1], a, b01.z, b01.w);
         mma16816(acc[mf][2], a, b23.x, b23.y), mma16816(acc[mf][3], a, b23.z, b23.w);
       }
@@ -321,14 +325,14 @@ void pack_scales_a4(const half* s, const half* m, void* S, uint32_t* Z, int N, i
 
 template <bool GLU, class Src>
 static void run(Src src, const QLinear& W, const A4Scratch& b, void* C, int splits, cudaStream_t st) {
-  if (W.rank) CK(cudaMemsetAsync(b.t, 0, BLK * VR * sizeof(int), st));
   prep_kernel<<<W.K / 128, MF * 32, 0, st>>>(src, W.inv_smooth, W.rank ? reinterpret_cast<const uint4*>(W.down) : nullptr,
                                              W.K, b.a, b.sa, b.sm, b.t);
   CK(cudaGetLastError());
+  if (W.rank) v_x_kernel<<<BLK * VR / 2 / 256, 256, 0, st>>>(b.t, b.vx);
   const int per = (W.K / 128 + splits - 1) / splits * 2;  // groups per split, even
   gemm_a4_kernel<GLU><<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
       reinterpret_cast<const uint4*>(b.a), reinterpret_cast<const float4*>(b.sa), reinterpret_cast<const uint4*>(b.sm),
-      reinterpret_cast<const uint4*>(W.w), static_cast<const uint4*>(W.S), W.Z, b.t,
+      reinterpret_cast<const uint4*>(W.w), static_cast<const uint4*>(W.S), W.Z, reinterpret_cast<const uint4*>(b.vx),
       W.rank ? reinterpret_cast<const uint4*>(W.up) : nullptr, C, W.N, W.K, W.rank, per);
   CK(cudaGetLastError());
 }
