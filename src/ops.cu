@@ -141,18 +141,25 @@ __device__ __forceinline__ float sum_splits(const float* C, int splits, size_t s
 }
 
 // h (+)= gate * sum_s C[s]   (gate = nullptr: h = sum + bias, the input projection)
-__global__ void residual_kernel(float* __restrict__ h, const float* __restrict__ C, int splits,
-                                const FwdParams* __restrict__ p, int layer, int which, const float* __restrict__ bias) {
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i >= static_cast<size_t>(BLK) * D) return;
-  const int c = i % D;
-  const float a = sum_splits(C, splits, static_cast<size_t>(BLK) * D, i);
-  if (bias) {
-    h[i] = a + bias[c];
-  } else {
-    const half* gate = p->mod + (static_cast<size_t>(layer) * 6 + 3 * which + 2) * D;
-    h[i] += __half2float(gate[c]) * a;
+// stats[r] = {mean, 1 / std} of the new row, as layernorm_regs: lets the next LN run elementwise (gemm_a4.cu).
+__global__ void __launch_bounds__(ROW_THREADS)
+    residual_kernel(float* __restrict__ h, const float* __restrict__ C, int splits, const FwdParams* __restrict__ p,
+                    int layer, int which, const float* __restrict__ bias, float2* __restrict__ stats) {
+  __shared__ float red[32];
+  const size_t row = static_cast<size_t>(blockIdx.x) * D;
+  const half* gate = p->mod + (static_cast<size_t>(layer) * 6 + 3 * which + 2) * D;
+  float v[PER_T], s = 0.f, q = 0.f;
+  for (int i = 0; i < PER_T; i++) {
+    const int c = threadIdx.x + i * ROW_THREADS;
+    const float a = sum_splits(C, splits, static_cast<size_t>(BLK) * D, row + c);
+    v[i] = bias ? a + bias[c] : h[row + c] + __half2float(gate[c]) * a;
+    h[row + c] = v[i], s += v[i];
   }
+  if (!stats) return;
+  const float mean = block_sum(s, red) / D;
+  for (int i = 0; i < PER_T; i++) q += (v[i] - mean) * (v[i] - mean);
+  const float r = rsqrtf(block_sum(q, red) / D + LN_EPS);
+  if (threadIdx.x == 0) stats[blockIdx.x] = make_float2(mean, r);
 }
 
 // u = silu(C[:, :FF]) * C[:, FF:]
@@ -262,8 +269,8 @@ void ln_mod_quant(const float* h, int8_t* a, float* sa, int* ag, const FwdParams
 }
 void final_ln(const float* h, half* out, cudaStream_t st) { final_ln_kernel<<<BLK, ROW_THREADS, 0, st>>>(h, out); }
 void residual(float* h, const float* C, int splits, const FwdParams* p, int layer, int which, const float* bias,
-              cudaStream_t st) {
-  residual_kernel<<<BLK * D / 256, 256, 0, st>>>(h, C, splits, p, layer, which, bias);
+              float2* stats, cudaStream_t st) {
+  residual_kernel<<<BLK, ROW_THREADS, 0, st>>>(h, C, splits, p, layer, which, bias, stats);
 }
 void swiglu(const float* C, int splits, half* u, cudaStream_t st) {
   swiglu_kernel<<<BLK * FF / 256, 256, 0, st>>>(C, splits, u);

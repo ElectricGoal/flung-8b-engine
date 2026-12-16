@@ -68,10 +68,9 @@ class Engine {
   // bit per trunk op (qkv 1, proj 2, mlp0 4, mlp2 8) that runs W4A8; env FLUNG_A8_MASK.
   // Per-group (128) int8 activation quantization isolates SwiGLU outliers so all 4 trunk ops run W4A8 by default.
   int a8_mask_ = 15;
-  bool use_a8(const QLinear& W, int op) const { return a8_ && W.bits == 4 && W.abits != 4 && ((a8_mask_ >> op) & 1); }
-  bool fused_a8(const QLinear& W, int op) const { return use_a8(W, op) && !W.rank; }  // the low-rank branch needs the fp16 input
+  bool use_a8(const QLinear& W, int op) const { return a8_ && W.bits == 4 && ((a8_mask_ >> op) & 1); }
   A4Scratch a4_{};  // allocated when the file has W4A4 linears
-  int lin(const half* A, const QLinear& W, int splits, int op);
+  float2* stats_ = nullptr;  // [128] LN statistics of h, only for W4A4
   float *h_, *c_, *logits_, *x_, *x0_, *z_, *kw_;
   int *kidx_, *kcnt_, *argmax_, *ids_dev_;
   int *ids_host_ = nullptr, *cnt_host_ = nullptr;

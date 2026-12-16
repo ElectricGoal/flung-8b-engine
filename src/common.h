@@ -21,7 +21,6 @@ constexpr int HD = 64;        // head dim
 constexpr int FF = 9600;      // swiglu hidden
 constexpr int BLK = 128;      // tokens per block (= GEMM M)
 constexpr int GROUP = 128;    // quant group along K
-constexpr int LR_SPLITS = 15;  // K splits of the low-rank down GEMM (one N block wide, so this is its only parallelism)
 constexpr float LN_EPS = 1e-6f;
 
 // Packed linear (layout: see PLAN.md "Engine weight format").
@@ -31,17 +30,19 @@ struct QLinear {
   const uint8_t* w = nullptr;  // fragment-packed codes / fp16
   const half* s = nullptr;     // [K/128, N]
   const half* m = nullptr;     // [K/128, N]
-  // linears of ref/svdq.py (gemm_a4.cu). abits 4: s and m are [K/64, N]; abits 8: the W4A8 format above
+  // W4A4 linears of ref/svdq.py (gemm_a4.cu): abits 4, quant groups of 64
   int abits = 0, rank = 0;            // rank: multiple of 64, 0 = no low-rank branch
-  const float* inv_smooth = nullptr;  // [K], abits 4 only
+  const float* inv_smooth = nullptr;  // [K]
   const uint8_t *down = nullptr, *up = nullptr;  // fp16 fragments, [rank padded to 128, K] and [N, rank]
+  const void* S = nullptr;      // scales and 4-bit zeros in fragment order (pack_scales_a4), instead of s and m
+  const uint32_t* Z = nullptr;
 };
 
 struct A4Scratch {
-  uint8_t* a;  // [128, K/2] int4 activations
-  float *sa, *sm;  // [K/64, 128] scales, scale * code sum
-  float* t;    // [LR_SPLITS, 128, rank padded to 128]
-  half* th;    // [128, rank]
+  uint32_t* a;  // [K/64][8][32][4] int4 activations in mma fragment order
+  float* sa;    // [K/64][8][8][2] group scales
+  half* sm;     // [K/1024 rounded up][8][32][8] scale * code sum, fragment order
+  int* t;       // [128, 128] V x in fixed point
 };
 
 // Per-forward parameters read by kernels from device memory, so one captured graph serves every step.
@@ -65,7 +66,10 @@ void gemm(const half* A, const QLinear& W, float* C, int splits, cudaStream_t st
 // laid out [K/128][128]; gemm_a8 then computes the same C as gemm() for 4-bit W on int8 tensor cores.
 void quant_act(const half* x, int K, int8_t* a, float* sa, int* ag, cudaStream_t st);
 void gemm_a8(const int8_t* A, const float* sa, const int* ag, const QLinear& W, float* C, int splits, cudaStream_t st);
-// gemm_a4.cu: low_rank adds U (V x) as one more split of C; gemm_a4 is W4A4 (quantizes x itself) plus low_rank.
-// Both return the number of splits now in C.
-int low_rank(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st);
-int gemm_a4(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st);
+// gemm_a4.cu (W4A4 + low rank): quantizes x itself. pack_scales_a4 makes QLinear::S [N/32][K/64][64 B], Z [N/32][K/64][16 B].
+void pack_scales_a4(const half* s, const half* m, void* S, uint32_t* Z, int N, int K, cudaStream_t st);
+void gemm_a4(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st);
+// the same with x = LN(h) + modulation (stats: residual() in ops.cu) and x = SwiGLU(Cin); Cin may be C
+void ln_mod_gemm_a4(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                    const A4Scratch& b, float* C, int splits, cudaStream_t st);
+void swiglu_gemm_a4(const float* Cin, int splits_in, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st);

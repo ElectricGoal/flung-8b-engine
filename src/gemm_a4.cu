@@ -1,194 +1,330 @@
 // W4A4 linear with a low-rank branch (ref/svdq.py) at M = 128:  y = R z + U (V x),  z = Q4(x / s).
 // int4 activations x uint4 weight codes on int4 tensor cores (mma.m16n8k64.s4.u4 -> s32), both in groups of 64 along K.
-// Four consecutive k codes form one 16-bit unit, so a k64 fragment is laid out like the fp16 k16 one and the packing is
-// tools/convert.py pack_frags(units, 16).
-// y[r, n] = sum_g s[g, n] * sa[g, r] * sum_{k in g} a[r, k] q[n, k] + m[g, n] * sm[g, r],  sm = sa * sum_{k in g} a[r, k]
+//
+// With only 128 rows per forward the GEMM is limited by reading the weights from DRAM, not by the tensor cores, so:
+// - a block is two warps of 64 rows x 32 columns, so every weight is read from DRAM once and straight to registers.
+//   There is no shared memory and no barrier: codes, scales and activations are all stored in fragment (per-lane) order,
+//   and the activations, which every block needs, come from the caches.
+// - the kernel that quantizes the activations computes them too (LN + modulation, SwiGLU), so they never go to memory.
+// - the low-rank branch costs no extra pass: V x is summed by the kernel that quantizes x, U (V x) by the GEMM itself.
+// - the zero points of the weights are K/64 more ranks, so they stay out of the inner loop: 2 FMAs per output and mma.
+// y[r, n] = sum_g s[g, n] sa[g, r] sum_{k in g} a[r, k] q[n, k]  +  sum_g (-zero s)[g, n] sm[g, r]  +  sum_i u[n, i] t[r, i]
 #include "common.h"
 #include "mma.cuh"
+#include "ops.h"
 
 namespace {
 
-constexpr int BM = 128, BN = 128, BK = 128, STAGES = 3, THREADS = 256, WARPS_N = 4;
-constexpr int G4 = 64, GPT = BK / G4;  // quant group, groups per k tile
-constexpr int ROW_B = BK / 2;          // bytes of one activation row per tile
-constexpr int A_STAGE = BM * ROW_B;
-constexpr int UNIT_B = 32 * BK / 2, B_STAGE = (BN / 32) * UNIT_B;  // unit = 32 columns x 128 k
-constexpr int S_STAGE = GPT * BN * 2 * sizeof(half);               // [g][s | m][128]
-constexpr int R_STAGE = GPT * BM * 2 * sizeof(float);              // [g][sa | sm][128]
-constexpr int STAGE = A_STAGE + B_STAGE + S_STAGE + R_STAGE;
+constexpr int G4 = 64;            // quant group = k of one mma step
+constexpr int MF = BLK / 16;      // m16 fragments of the 128 rows
+constexpr int WN = 32, NF = WN / 8;
+constexpr int MW = 4, WARPS = MF / MW;  // m16 fragments per warp of the GEMM, warps per block
+constexpr int MIN_BLOCKS = 8;     // blocks per SM the register count must allow: 4 warps per scheduler hide the mma latency
+constexpr int VR = 128;           // the file pads V to 128 rows
+constexpr float T_FIX = 262144.f; // V x is summed in fixed point (2^18 = 1, rms 1 by construction): independent of block order
+constexpr float MAGIC = 12582912.f;  // 3 * 2^22: an s32 mma that starts from its bits ends as the float MAGIC + sum
+constexpr float SM_FIX = 1.f / 64;   // sm in fp16 is stored scaled, so it has the range of x
 
-// One block per row; each warp quantizes whole groups. scale = (value of largest magnitude) / -8, as ref/svdq.py act_int4.
-__global__ void __launch_bounds__(THREADS)
-    quant_act4_kernel(const half* __restrict__ x, const float* __restrict__ inv_s, int K, uint32_t* __restrict__ a,
-                      float* __restrict__ sa, float* __restrict__ sm) {
-  const int r = blockIdx.x, lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
-  for (int g = warp; g < K / G4; g += THREADS / 32) {
-    float v[2], m = 0.f;
-#pragma unroll
-    for (int i = 0; i < 2; i++) {
-      const int k = g * G4 + i * 32 + lane;
-      v[i] = __half2float(x[static_cast<size_t>(r) * K + k]) * inv_s[k];
-    }
-    auto larger = [](float p, float q) {  // ties -> positive, so every lane agrees
-      const float ap = fabsf(p), aq = fabsf(q);
-      return ap > aq || (ap == aq && p > q) ? p : q;
-    };
-    m = larger(v[0], v[1]);
-    for (int o = 16; o; o >>= 1) m = larger(m, __shfl_xor_sync(0xffffffffu, m, o));
-    const float sc = fabsf(m) < 1e-20f ? 1.f : m * -0.125f, inv = 1.f / sc;
-    int sum = 0;
-#pragma unroll
-    for (int i = 0; i < 2; i++) {
-      const int q = max(-8, min(7, __float2int_rn(v[i] * inv)));
-      sum += q;
-      uint32_t w = static_cast<uint32_t>(q & 15) << (4 * (lane & 7));  // 8 codes per word, lowest k in the lowest nibble
-      for (int o = 4; o; o >>= 1) w |= __shfl_xor_sync(0xffffffffu, w, o);
-      if ((lane & 7) == 0) a[(static_cast<size_t>(r) * K + g * G4 + i * 32 + lane) / 8] = w;
-    }
-    for (int o = 16; o; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
-    if (lane == 0) sa[g * BLK + r] = sc, sm[g * BLK + r] = sc * static_cast<float>(sum);
-  }
-}
-
-__device__ __forceinline__ void imma16864(int (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
+// f = MAGIC + a b. One constant quad is the accumulator input of every mma, so nothing has to be reset in between.
+__device__ __forceinline__ void imma16864(float (&f)[4], const uint4& a, uint32_t b0, uint32_t b1) {
+  const int init = __float_as_int(MAGIC);
+  int c[4];
   asm volatile(
-      "mma.sync.aligned.m16n8k64.row.col.s32.s4.u4.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
-      : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
-      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+      "mma.sync.aligned.m16n8k64.row.col.s32.s4.u4.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};\n"
+      : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
+      : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b0), "r"(b1), "r"(init));
+#pragma unroll
+  for (int i = 0; i < 4; i++) f[i] = __int_as_float(c[i]);
 }
 
-__global__ void __launch_bounds__(THREADS, 1)
-    gemm_a4_kernel(const uint8_t* __restrict__ A, const float* __restrict__ Sa, const float* __restrict__ Sm,
-                   const uint8_t* __restrict__ W, const half* __restrict__ S, const half* __restrict__ Mn,
-                   float* __restrict__ C, int N, int K, int kt_per_split) {
-  extern __shared__ __align__(16) uint8_t smem[];
-  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-  const int wm = warp / WARPS_N, wn = warp % WARPS_N, g = lane >> 2, tq = lane & 3;
-  const int nb0 = blockIdx.x * (BN / 32), KT = K / BK;
-  const int kt0 = blockIdx.y * kt_per_split, nkt = min(KT, kt0 + kt_per_split) - kt0;
-  float* Cout = C + static_cast<size_t>(blockIdx.y) * BM * N;
+// ---------------------------------------------------------------- activations: quantize, and V x on the way
+__device__ __forceinline__ void load8_half(const half* p, float (&v)[8]) {
+  const uint4 u = *reinterpret_cast<const uint4*>(p);
+  const float2 f[4] = {__half22float2(u2h(u.x)), __half22float2(u2h(u.y)), __half22float2(u2h(u.z)), __half22float2(u2h(u.w))};
+#pragma unroll
+  for (int i = 0; i < 4; i++) v[2 * i] = f[i].x, v[2 * i + 1] = f[i].y;
+}
+__device__ __forceinline__ void load8_float(const float* p, float (&v)[8]) {
+  *reinterpret_cast<float4*>(v) = *reinterpret_cast<const float4*>(p);
+  *reinterpret_cast<float4*>(v + 4) = *reinterpret_cast<const float4*>(p + 4);
+}
 
-  auto load_stage = [&](int stage, int kt) {
-    uint8_t* base = smem + stage * STAGE;
+struct SrcHalf {  // x as it is
+  const half* x;
+  int K;
+  __device__ __forceinline__ void load8(int r, int k, float (&v)[8]) const { load8_half(x + static_cast<size_t>(r) * K + k, v); }
+};
+struct SrcLnMod {  // x = (1 + scale) * LN(h) + shift, as ln_mod() in ops.cu; stats from residual()
+  const float* h;
+  const float2* stats;
+  const FwdParams* p;
+  int layer, which;
+  __device__ __forceinline__ void load8(int r, int k, float (&v)[8]) const {
+    const half* mod = p->mod + (static_cast<size_t>(layer) * 6 + 3 * which) * D + k;
+    float shift[8], scale[8];
+    load8_half(mod, shift), load8_half(mod + D, scale), load8_float(h + static_cast<size_t>(r) * D + k, v);
+    const float2 st = stats[r];
 #pragma unroll
-    for (int i = 0; i < A_STAGE / 16 / THREADS; i++) {  // 4 chunks per row; swizzle: 8 rows of one chunk hit 8 slots of 128 B
-      const int idx = tid + i * THREADS, r = idx >> 2, c = idx & 3;
-      cp_async16(base + r * ROW_B + ((c ^ ((r >> 1) & 3)) << 4), A + static_cast<size_t>(r) * (K / 2) + kt * ROW_B + c * 16);
-    }
-    uint8_t* sb = base + A_STAGE;
-#pragma unroll
-    for (int i = 0; i < B_STAGE / 16 / THREADS; i++) {  // 64 B per lane, chunks swizzled within the lane
-      const int idx = tid + i * THREADS, j = idx / (UNIT_B / 16), c = idx % (UNIT_B / 16);
-      cp_async16(sb + j * UNIT_B + (c ^ ((c >> 3) & 3)) * 16, W + (static_cast<size_t>(nb0 + j) * KT + kt) * UNIT_B + c * 16);
-    }
-    half* ss = reinterpret_cast<half*>(sb + B_STAGE);
-    float* sr = reinterpret_cast<float*>(sb + B_STAGE + S_STAGE);
-    const int gi = tid >> 7, t = tid & 127;  // 128 threads per group: 16 s, 16 m, 32 sa, 32 sm chunks
-    const size_t gg = static_cast<size_t>(kt) * GPT + gi;
-    if (t < 16) cp_async16(ss + gi * 2 * BN + t * 8, S + gg * N + nb0 * 32 + t * 8);
-    else if (t < 32) cp_async16(ss + (gi * 2 + 1) * BN + (t - 16) * 8, Mn + gg * N + nb0 * 32 + (t - 16) * 8);
-    else if (t < 64) cp_async16(sr + gi * 2 * BM + (t - 32) * 4, Sa + gg * BM + (t - 32) * 4);
-    else if (t < 96) cp_async16(sr + (gi * 2 + 1) * BM + (t - 64) * 4, Sm + gg * BM + (t - 64) * 4);
-  };
-  static_assert(GPT * 128 == THREADS);
-
-  float acc[4][4][4] = {};
-#pragma unroll
-  for (int s = 0; s < STAGES - 1; s++) {
-    if (s < nkt) load_stage(s, kt0 + s);
-    cp_commit();
+    for (int i = 0; i < 8; i++) v[i] = (1.f + scale[i]) * ((v[i] - st.x) * st.y) + shift[i];
   }
-  for (int it = 0; it < nkt; it++) {
-    cp_wait<STAGES - 2>();
-    __syncthreads();
-    if (it + STAGES - 1 < nkt) load_stage((it + STAGES - 1) % STAGES, kt0 + it + STAGES - 1);
-    cp_commit();
-    const uint8_t* base = smem + (it % STAGES) * STAGE;
-    const uint4* sb = reinterpret_cast<const uint4*>(base + A_STAGE + wn * UNIT_B);
-    const half* ss = reinterpret_cast<const half*>(base + A_STAGE + B_STAGE);
-    const float* sr = reinterpret_cast<const float*>(base + A_STAGE + B_STAGE + S_STAGE);
+};
+struct SrcSwiglu {  // x = silu(C[:, :FF]) * C[:, FF:], as swiglu() in ops.cu
+  const float* C;
+  int splits;
+  __device__ __forceinline__ void load8(int r, int k, float (&v)[8]) const {
+    float a[8] = {}, b[8] = {};
+    for (int s = 0; s < splits; s++) {
+      const float* c = C + (static_cast<size_t>(s) * BLK + r) * 2 * FF + k;
+      float t[8];
+      load8_float(c, t);
 #pragma unroll
-    for (int gi = 0; gi < GPT; gi++) {  // one k64 mma step per group; frags (gi, nf) = 8 B each
+      for (int i = 0; i < 8; i++) a[i] += t[i];
+      load8_float(c + FF, t);
+#pragma unroll
+      for (int i = 0; i < 8; i++) b[i] += t[i];
+    }
+#pragma unroll
+    for (int i = 0; i < 8; i++) v[i] = fmaxf(-65504.f, fminf(65504.f, a[i] / (1.f + __expf(-a[i])) * b[i]));
+  }
+};
+
+// One block per 128 k, one warp per 16 rows. a: [K/64][MF][32 lanes] fragments; sa: [K/64][MF][8] {row g, row g + 8} scales =
+// (value of largest magnitude) / -8, as ref/svdq.py act_int4; sm = sa * code sum: [K/1024][MF][32 lanes] fp16 fragments;
+// t: [VR/16][MF][8 words][32 lanes] fixed point.
+template <class Src>
+__global__ void __launch_bounds__(MF * 32)
+    prep_kernel(Src src, const float* __restrict__ inv_s, const uint4* __restrict__ V, int K, uint32_t* __restrict__ a,
+                float* __restrict__ sa, half* __restrict__ sm, int* __restrict__ t) {
+  __shared__ __align__(16) half sx[BLK][128];
+  const int kb = blockIdx.x, lane = threadIdx.x & 31, mf = threadIdx.x >> 5;
+  const int ch = lane & 15, k0 = kb * 128 + ch * 8, g = kb * 2 + (ch >> 3), w = ch & 7;
+  float is[8];
+  *reinterpret_cast<float4*>(is) = *reinterpret_cast<const float4*>(inv_s + k0);
+  *reinterpret_cast<float4*>(is + 4) = *reinterpret_cast<const float4*>(inv_s + k0 + 4);
+  auto larger = [](float p, float q) {  // ties -> positive, so every lane agrees
+    const float ap = fabsf(p), aq = fabsf(q);
+    return ap > aq || (ap == aq && p > q) ? p : q;
+  };
+#pragma unroll
+  for (int it = 0; it < 8; it++) {  // two rows at a time: 16 lanes per row, 8 lanes per group
+    const int rr = it * 2 + (lane >> 4), r = mf * 16 + rr;
+    float v[8];
+    src.load8(r, k0, v);
+    uint4 h;
+    uint32_t* hw = reinterpret_cast<uint32_t*>(&h);
+#pragma unroll
+    for (int i = 0; i < 4; i++) hw[i] = h2u(__floats2half2_rn(v[2 * i], v[2 * i + 1]));
+    if (V) *reinterpret_cast<uint4*>(&sx[r][(ch ^ (r & 7)) * 8]) = h;
+    float m = 0.f;
+#pragma unroll
+    for (int i = 0; i < 8; i++) v[i] *= is[i], m = i ? larger(m, v[i]) : v[i];
+#pragma unroll
+    for (int o = 4; o; o >>= 1) m = larger(m, __shfl_xor_sync(0xffffffffu, m, o));
+    // two free mantissa bits make MAGIC * scale exact (gemm_a4_kernel)
+    const float sc = fabsf(m) < 1e-20f ? 1.f : __uint_as_float(__float_as_uint(m * -0.125f) & ~3u), inv = 1.f / sc;
+    int sum = 0;
+    uint32_t word = 0;  // 8 codes, lowest k in the lowest nibble
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const int q = max(-8, min(7, __float2int_rn(v[i] * inv)));
+      sum += q, word |= static_cast<uint32_t>(q & 15) << (4 * i);
+    }
+#pragma unroll
+    for (int o = 4; o; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
+    const int fl = (rr & 7) * 4 + (w & 3), hi = rr >> 3;  // fragment lane; row half
+    a[((g * MF + mf) * 32 + fl) * 4 + (w >> 2) * 2 + hi] = word;
+    if (w == 0) {
+      sa[((g * MF + mf) * 8 + (rr & 7)) * 2 + hi] = sc;
+      const int gr = g & 15;
+      sm[(((g >> 4) * MF + mf) * 32 + (rr & 7) * 4 + ((gr & 7) >> 1)) * 8 + ((gr >> 3) * 2 + hi) * 2 + (gr & 1)] =
+          __float2half(sc * static_cast<float>(sum) * SM_FIX);
+    }
+  }
+  if (!V) return;
+  __syncwarp();
+  float acc[VR / 8][4] = {};
+  const int KB = K / 32;
+#pragma unroll
+  for (int u = 0; u < 4; u++) {  // k32 units
+    uint32_t x[2][4];
+#pragma unroll
+    for (int ks = 0; ks < 2; ks++) {
+      const int r = mf * 16 + (lane & 15), c = u * 4 + ks * 2 + (lane >> 4);
+      ldmatrix_x4(x[ks], &sx[r][(c ^ (r & 7)) * 8]);
+    }
+#pragma unroll
+    for (int n = 0; n < VR / 32; n++) {
+      const uint4* b = V + (static_cast<size_t>(n * KB + kb * 4 + u) * 32 + lane) * 4;
+#pragma unroll
+      for (int ks = 0; ks < 2; ks++) {
+        const uint4 b01 = b[ks * 2], b23 = b[ks * 2 + 1];
+        mma16816(acc[n * 4], x[ks], b01.x, b01.y), mma16816(acc[n * 4 + 1], x[ks], b01.z, b01.w);
+        mma16816(acc[n * 4 + 2], x[ks], b23.x, b23.y), mma16816(acc[n * 4 + 3], x[ks], b23.z, b23.w);
+      }
+    }
+  }
+#pragma unroll
+  for (int n = 0; n < VR / 8; n++) {  // C fragment of ranks 8n.. -> words of A fragment n/2
+    int* p = t + (((n >> 1) * MF + mf) * 8 + (n & 1) * 4) * 32 + lane;
+#pragma unroll
+    for (int i = 0; i < 4; i++) atomicAdd(p + i * 32, __float2int_rn(acc[n][i] * T_FIX));
+  }
+}
+
+// ---------------------------------------------------------------- y = R z + U t
+__global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
+    gemm_a4_kernel(const uint4* __restrict__ A, const float2* __restrict__ Sa, const uint4* __restrict__ Sm,
+                   const uint4* __restrict__ W, const uint4* __restrict__ S, const uint32_t* __restrict__ Z,
+                   const int* __restrict__ T, const uint4* __restrict__ U, float* __restrict__ C, int N, int K, int rank, int per) {
+  const int lane = threadIdx.x & 31, m0 = (threadIdx.x >> 5) * MW, g = lane >> 2, tq = lane & 3, nb = blockIdx.x, KG = K / G4;
+  const int k0 = blockIdx.y * per, last = min(KG, k0 + per) - 1;
+  W += static_cast<size_t>(nb) * KG * 64, S += static_cast<size_t>(nb) * KG * 4, Z += static_cast<size_t>(nb) * KG * 4;
+  struct Tile {  // 64 k of this warp's 32 columns
+    uint4 q[2], s;
+  };
+  auto load = [&](Tile& t, int k) {  // two steps of 64 share one 64-byte lane entry of the packing
+    const uint4* w = W + ((k >> 1) * 32 + lane) * 4 + (k & 1) * 2;
+    t.q[0] = w[0], t.q[1] = w[1], t.s = S[k * 4 + tq];
+  };
+  float acc[MW][NF][4];
+#pragma unroll
+  for (int mf = 0; mf < MW; mf++)
+#pragma unroll
+    for (int nf = 0; nf < NF; nf++)
+#pragma unroll
+      for (int i = 0; i < 4; i++) acc[mf][nf][i] = 0.f;
+
+  auto compute = [&](const Tile& t, int k) {
+    const uint32_t b[4][2] = {{t.q[0].x, t.q[0].y}, {t.q[0].z, t.q[0].w}, {t.q[1].x, t.q[1].y}, {t.q[1].z, t.q[1].w}};
+    const float2 s[4] = {__half22float2(u2h(t.s.x)), __half22float2(u2h(t.s.y)), __half22float2(u2h(t.s.z)), __half22float2(u2h(t.s.w))};
+#pragma unroll
+    for (int mf = 0; mf < MW; mf++) {
+      const uint4 a = A[(k * MF + m0 + mf) * 32 + lane];
+      const float2 r = Sa[(k * MF + m0 + mf) * 8 + g];
+      const float o0 = -MAGIC * r.x, o1 = -MAGIC * r.y;  // exact
+#pragma unroll
+      for (int nf = 0; nf < NF; nf++) {
+        float f[4];
+        imma16864(f, a, b[nf][0], b[nf][1]);
+        float* c = acc[mf][nf];
+        c[0] = fmaf(fmaf(f[0], r.x, o0), s[nf].x, c[0]);
+        c[1] = fmaf(fmaf(f[1], r.x, o0), s[nf].y, c[1]);
+        c[2] = fmaf(fmaf(f[2], r.y, o1), s[nf].x, c[2]);
+        c[3] = fmaf(fmaf(f[3], r.y, o1), s[nf].y, c[3]);
+      }
+    }
+  };
+  Tile t[2];
+  load(t[0], k0);
+  for (int k = k0; k <= last; k += 2) {
+    load(t[1], min(k + 1, last));
+    compute(t[0], k);
+    if (k + 1 > last) break;
+    load(t[0], min(k + 2, last));
+    compute(t[1], k + 1);
+  }
+
+  if (blockIdx.y == 0) {
+    for (int ks = 0; ks < (KG + 15) / 16; ks++) {  // zero points: B = -zero * s of 16 groups
       uint32_t b[4][2];
 #pragma unroll
-      for (int i = 0; i < 2; i++) {
-        const uint4 q = sb[(lane * 4 + gi * 2 + i) ^ ((lane >> 1) & 3)];
-        b[2 * i][0] = q.x, b[2 * i][1] = q.y, b[2 * i + 1][0] = q.z, b[2 * i + 1][1] = q.w;
-      }
-      float2 s2[4], m2[4];
+      for (int j = 0; j < 2; j++) {  // k pairs {2 tq, 2 tq + 1} and + 8
+        half v[4][2];
 #pragma unroll
-      for (int nf = 0; nf < 4; nf++) {
-        const int c = gi * 2 * BN + wn * 32 + nf * 8 + tq * 2;
-        s2[nf] = __half22float2(*reinterpret_cast<const half2*>(ss + c));
-        m2[nf] = __half22float2(*reinterpret_cast<const half2*>(ss + BN + c));
-      }
+        for (int e = 0; e < 2; e++) {
+          const int k = ks * 16 + j * 8 + tq * 2 + e, at = min(k, KG - 1) * 4 + (g >> 1);
+          const uint4 s4 = S[at];
+          const uint32_t sw[4] = {s4.x, s4.y, s4.z, s4.w}, z = Z[at];
 #pragma unroll
-      for (int mf = 0; mf < 4; mf++) {
-        const int r = wm * 64 + mf * 16 + (lane & 15), c = gi * 2 + (lane >> 4);
-        uint32_t a[4];
-        ldmatrix_x4(a, base + r * ROW_B + ((c ^ ((r >> 1) & 3)) << 4));
-        const float* ra = sr + gi * 2 * BM + wm * 64 + mf * 16 + g;
-        const float sa0 = ra[0], sa1 = ra[8], sm0 = ra[BM], sm1 = ra[BM + 8];
-#pragma unroll
-        for (int nf = 0; nf < 4; nf++) {
-          int ic[4] = {};
-          imma16864(ic, a, b[nf][0], b[nf][1]);
-          acc[mf][nf][0] += s2[nf].x * (sa0 * static_cast<float>(ic[0])) + m2[nf].x * sm0;
-          acc[mf][nf][1] += s2[nf].y * (sa0 * static_cast<float>(ic[1])) + m2[nf].y * sm0;
-          acc[mf][nf][2] += s2[nf].x * (sa1 * static_cast<float>(ic[2])) + m2[nf].x * sm1;
-          acc[mf][nf][3] += s2[nf].y * (sa1 * static_cast<float>(ic[3])) + m2[nf].y * sm1;
+          for (int nf = 0; nf < NF; nf++) {
+            const half2 h = u2h(sw[nf]);
+            const float zs = static_cast<float>((z >> (8 * nf + 4 * (g & 1))) & 15) * __half2float(g & 1 ? h.y : h.x);
+            v[nf][e] = __float2half(k < KG ? zs * (-1.f / SM_FIX) : 0.f);
+          }
         }
+#pragma unroll
+        for (int nf = 0; nf < NF; nf++) b[nf][j] = h2u(__halves2half2(v[nf][0], v[nf][1]));
+      }
+#pragma unroll
+      for (int mf = 0; mf < MW; mf++) {
+        const uint4 q = Sm[(ks * MF + m0 + mf) * 32 + lane];
+        const uint32_t a[4] = {q.x, q.y, q.z, q.w};
+#pragma unroll
+        for (int nf = 0; nf < NF; nf++) mma16816(acc[mf][nf], a, b[nf][0], b[nf][1]);
+      }
+    }
+    for (int ks = 0; ks < (U ? rank / 16 : 0); ks++) {
+      const uint4* u = U + (static_cast<size_t>(nb * (rank / 32) + ks / 2) * 32 + lane) * 4 + (ks & 1) * 2;
+      const uint4 b01 = u[0], b23 = u[1];
+#pragma unroll
+      for (int mf = 0; mf < MW; mf++) {
+        uint32_t a[4];
+#pragma unroll
+        for (int i = 0; i < 4; i++) {
+          const int* p = T + ((ks * MF + m0 + mf) * 8 + i * 2) * 32 + lane;
+          a[i] = h2u(__floats2half2_rn(static_cast<float>(p[0]) * (1.f / T_FIX), static_cast<float>(p[32]) * (1.f / T_FIX)));
+        }
+        mma16816(acc[mf][0], a, b01.x, b01.y), mma16816(acc[mf][1], a, b01.z, b01.w);
+        mma16816(acc[mf][2], a, b23.x, b23.y), mma16816(acc[mf][3], a, b23.z, b23.w);
       }
     }
   }
-  cp_wait<0>();
+  float* Cout = C + static_cast<size_t>(blockIdx.y) * BLK * N + nb * WN;
 #pragma unroll
-  for (int mf = 0; mf < 4; mf++) {
-    const int row = wm * 64 + mf * 16 + g;
+  for (int mf = 0; mf < MW; mf++)
 #pragma unroll
-    for (int nf = 0; nf < 4; nf++) {
-      const int col = nb0 * 32 + wn * 32 + nf * 8 + tq * 2;
+    for (int nf = 0; nf < NF; nf++) {
+      const int row = (m0 + mf) * 16 + g, col = nf * 8 + tq * 2;
       *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row) * N + col) = make_float2(acc[mf][nf][0], acc[mf][nf][1]);
       *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row + 8) * N + col) = make_float2(acc[mf][nf][2], acc[mf][nf][3]);
     }
-  }
 }
 
-// t [LR_SPLITS, 128, Np] fp32 -> its sum over the splits, [128, rank] fp16 (the down GEMM pads its output width to 128)
-__global__ void narrow_kernel(const float* __restrict__ t, half* __restrict__ out, int np, int rank) {
+// File scales [K/64, N] fp16 s and m = -zero * s  ->  S [N/32][K/64][4] 4 x half2, Z [N/32][K/64][4] 8 x 4 bits (fragment order).
+__global__ void pack_scales_kernel(const half* __restrict__ s, const half* __restrict__ m, uint4* __restrict__ S,
+                                   uint32_t* __restrict__ Z, int N, int G) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x;
-  if (i >= BLK * rank) return;
-  float v = 0.f;
-  for (int s = 0; s < LR_SPLITS; s++) v += t[(static_cast<size_t>(s) * BLK + i / rank) * np + i % rank];
-  out[i] = __float2half(v);
+  if (i >= N / WN * G * 4) return;
+  const int tq = i & 3, g = (i >> 2) % G, nb = (i >> 2) / G;
+  uint32_t sw[4], z = 0;
+  for (int nf = 0; nf < NF; nf++) {
+    const size_t at = static_cast<size_t>(g) * N + nb * WN + nf * 8 + tq * 2;
+    const half2 s2 = *reinterpret_cast<const half2*>(s + at);
+    const float2 sf = __half22float2(s2), mf = __half22float2(*reinterpret_cast<const half2*>(m + at));
+    sw[nf] = h2u(s2);
+    z |= (__float2uint_rn(-mf.x / sf.x) & 15) << (8 * nf) | (__float2uint_rn(-mf.y / sf.y) & 15) << (8 * nf + 4);
+  }
+  S[i] = make_uint4(sw[0], sw[1], sw[2], sw[3]), Z[i] = z;
 }
 
 }  // namespace
 
-int low_rank(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st) {
-  if (!W.rank) return splits;
-  const int np = (W.rank + BN - 1) / BN * BN;
-  gemm(x, QLinear{np, W.K, 16, false, W.down}, b.t, LR_SPLITS, st);
-  narrow_kernel<<<(BLK * W.rank + 255) / 256, 256, 0, st>>>(b.t, b.th, np, W.rank);
+void pack_scales_a4(const half* s, const half* m, void* S, uint32_t* Z, int N, int K, cudaStream_t st) {
+  pack_scales_kernel<<<(N / WN * (K / G4) * 4 + 255) / 256, 256, 0, st>>>(s, m, static_cast<uint4*>(S), Z, N, K / G4);
   CK(cudaGetLastError());
-  gemm(b.th, QLinear{W.N, W.rank, 16, false, W.up}, C + static_cast<size_t>(splits) * BLK * W.N, 1, st);
-  return splits + 1;
 }
 
-int gemm_a4(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st) {
-  if (W.bits != 4 || W.abits != 4 || W.N % BN || W.K % BK) {
-    fprintf(stderr, "gemm_a4: needs W4A4, N%%128 == 0, K%%128 == 0 (N=%d K=%d bits=%d/%d)\n", W.N, W.K, W.bits, W.abits);
-    exit(1);
-  }
-  static bool init = false;
-  if (!init) {
-    CK(cudaFuncSetAttribute(gemm_a4_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, STAGE * STAGES));
-    init = true;
-  }
-  quant_act4_kernel<<<BLK, THREADS, 0, st>>>(x, W.inv_smooth, W.K, reinterpret_cast<uint32_t*>(b.a), b.sa, b.sm);
+template <class Src>
+static void run(Src src, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st) {
+  if (W.rank) CK(cudaMemsetAsync(b.t, 0, BLK * VR * sizeof(int), st));
+  prep_kernel<<<W.K / 128, MF * 32, 0, st>>>(src, W.inv_smooth, W.rank ? reinterpret_cast<const uint4*>(W.down) : nullptr,
+                                             W.K, b.a, b.sa, b.sm, b.t);
   CK(cudaGetLastError());
-  const int per = (W.K / BK + splits - 1) / splits;
-  gemm_a4_kernel<<<dim3(W.N / BN, splits), THREADS, STAGE * STAGES, st>>>(b.a, b.sa, b.sm, W.w, W.s, W.m, C, W.N, W.K, per);
+  const int per = (W.K / G4 + splits - 1) / splits;
+  gemm_a4_kernel<<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
+      reinterpret_cast<const uint4*>(b.a), reinterpret_cast<const float2*>(b.sa), reinterpret_cast<const uint4*>(b.sm),
+      reinterpret_cast<const uint4*>(W.w), static_cast<const uint4*>(W.S), W.Z, b.t,
+      W.rank ? reinterpret_cast<const uint4*>(W.up) : nullptr, C, W.N, W.K, W.rank, per);
   CK(cudaGetLastError());
-  return low_rank(x, W, b, C, splits, st);
+}
+
+void gemm_a4(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st) {
+  run(SrcHalf{x, W.K}, W, b, C, splits, st);
+}
+void ln_mod_gemm_a4(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                    const A4Scratch& b, float* C, int splits, cudaStream_t st) {
+  run(SrcLnMod{h, stats, p, layer, which}, W, b, C, splits, st);
+}
+void swiglu_gemm_a4(const float* Cin, int splits_in, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st) {
+  run(SrcSwiglu{Cin, splits_in}, W, b, C, splits, st);
 }

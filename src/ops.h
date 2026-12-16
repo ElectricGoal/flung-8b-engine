@@ -10,7 +10,7 @@ void ln_mod(const float* h, half* out, const FwdParams* p, int layer, int which,
 void ln_mod_quant(const float* h, int8_t* a, float* sa, int* ag, const FwdParams* p, int layer, int which, cudaStream_t st);
 void final_ln(const float* h, half* out, cudaStream_t st);
 void residual(float* h, const float* C, int splits, const FwdParams* p, int layer, int which, const float* bias,
-              cudaStream_t st);
+              float2* stats, cudaStream_t st);  // stats: LN statistics of the new h, or nullptr
 void swiglu(const float* C, int splits, half* u, cudaStream_t st);
 void swiglu_quant(const float* C, int splits, int8_t* a, float* sa, int* ag, cudaStream_t st);
 void qkv_post(const float* C, int splits, const float* qn, const float* kn, const float2* rope, half* Q, void* Kc,
