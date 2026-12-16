@@ -75,7 +75,7 @@ Four tasks, 64 steps, seeds 1973/1974/1975. Tags: `l4_gptq` (v1, the default wei
 comparisons and speed are in [RESULTS.md](../RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq). Other calibration data: `l4_gptq_bench`,
 `l4_gptq_general`, `l4_svdq_bench` (GSM8K and HumanEval only).
 
-Tags `fast_svdq` and `fast_gptq` are the same weights on the faster engine, run on the RTX 4060: [RESULTS.md](../RESULTS.md#faster-engine-branch-expsvdq-speed).
+Tags `fast_*` (RTX 4060) and `l4_fast_*` (L4) are the same weights on the faster engine: [RESULTS.md](../RESULTS.md#faster-engine).
 
 | tag | HumanEval | GSM8K | MBPP | SVAMP |
 |---|---|---|---|---|

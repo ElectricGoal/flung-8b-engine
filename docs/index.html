@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612162210">
+<link rel="stylesheet" href="style.css?v=202612170300">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612162210" defer></script>
+<script src="app.js?v=202612170300" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -33,10 +33,10 @@
 </div>
 
 <div class="stats">
-<div class="stat"><b>160 tok/s</b><span>speed on coding questions (a token is a word or part of one)</span></div>
-<div class="stat"><b>115 tok/s</b><span>speed on math questions</span></div>
-<div class="stat"><b>88.3% · 68.7%</b><span>correct answers: math test (GSM8K) · coding test (HumanEval)</span></div>
-<div class="stat"><b>6978 MB</b><span>most GPU memory used during the tests</span></div>
+<div class="stat"><b>181 tok/s</b><span>speed on coding questions (a token is a word or part of one)</span></div>
+<div class="stat"><b>134 tok/s</b><span>speed on math questions</span></div>
+<div class="stat"><b>89.2% · 68.9%</b><span>correct answers: math test (GSM8K) · coding test (HumanEval)</span></div>
+<div class="stat"><b>6981 MB</b><span>most GPU memory used during the tests</span></div>
 <div class="stat"><b>~9.8k</b><span>tokens of text fit in memory with the smaller cache (it reliably remembers ~4k)</span></div>
 </div>
 <p class="cap">Default settings, averaged over 3 runs on 200 math and 164 coding problems. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original. When I ran the original myself, it got 68.9% on the coding test.</p>
@@ -319,6 +319,19 @@
 <p class="cap">The tests in section 6 show no measurable quality loss, so this is the default. For the curious: it applies to qkv, proj, mlp0 and mlp2. Time per pass is measured without CUDA graphs. One matrix multiply is off by 6.5e-3 relative to fp64 (8.6e-3 to 9.1e-3 with one scale per token). The 16-bit tok/s bars come from an earlier build.</p>
 </div>
 
+<div class="card" id="faster">
+<h3>A faster engine: less waiting for memory</h3>
+<p style="margin-top:0">After W4A8, the GPU spent much of its time <b>waiting for data</b>, not calculating. So the next version moves less of it. The weight files are the same and need no new download. SVDQ, one of the three sets of weights in <a href="#versions">section 6</a>, used to be the slowest. Now each pass is the quickest on the RTX 4060, and about level with GPTQ on the L4.</p>
+<div class="chart" id="newengine"></div>
+<ul class="dul">
+<li><b>All weights: skip unlikely words.</b> To pick a word, the engine used to scan all ~152,000 scores. Now it looks at the best score of every group of 128 words and opens only the groups that matter: 3.4 → 0.1 ms.</li>
+<li><b>All weights: whole numbers in the output head.</b> The head now also multiplies 8-bit whole numbers: 4.1 → 2.8 ms.</li>
+<li><b>SVDQ: straight to the calculator.</b> The weights are stored in exactly the order the tensor cores read them, so they are no longer copied to a waiting area first.</li>
+<li><b>SVDQ: several jobs in one pass.</b> The small correction, the normalizing and SwiGLU now happen inside the big matrix multiplies. The largest one writes 2.5 MB instead of 9.8 MB.</li>
+</ul>
+<p class="cap">Time for one forward pass on one GSM8K question, with the early stop off: middle value of 7 runs, old and new engine taking turns. The milliseconds in the list are from the RTX 4060. Some ideas for SVDQ come from <a href="https://github.com/nunchaku-ai/nunchaku">Nunchaku</a>; the code is written for this model. The charts above and the score charts in section 6 show the earlier engine. Details and what didn't work: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#faster-engine">RESULTS.md</a>.</p>
+</div>
+
 <div class="grid2">
 <div class="card" style="margin:1.4rem 0 0"><h3>Fewer steps, less waiting</h3><p style="margin-top:0"><b>Stop early:</b> when the words stop changing, the remaining steps are skipped. <b>Launch once:</b> every step runs the same list of GPU jobs, so I record the list once (a "CUDA graph") and start it with one command instead of many.</p><p class="cap">You can also cap it at 32 steps instead of 64. The lab's own table shows 6.5 tokens per pass instead of 4.8, at the same quality.</p></div>
 <div class="card" style="margin:1.4rem 0 0"><h3>Only look at likely words</h3><p style="margin-top:0">After each step the model blends its likely words into a hint for the next step. It knows ~152,000 words, but usually only a few are likely, so I blend just those and skip the rest.</p><p class="cap">Early, noisy steps can have a huge number of candidates. Then it falls back to the full calculation. (The technical name is sparse top-p.)</p></div>
@@ -437,7 +450,7 @@
 
 <div class="card" id="versions">
 <h3>Three sets of weights: GPTQ v1, GPTQ v2 and SVDQ</h3>
-<p style="margin-top:0">I shrank the same model in three ways and gave each the same four exams. <b>v1 is the default.</b> None of the others is measurably better.</p>
+<p style="margin-top:0">I shrank the same model in three ways and gave each the same four exams. <b>v1 is the default.</b> None of the others scores measurably better. SVDQ has the quickest forward pass on the RTX 4060.</p>
 <div class="tw"><table>
 <tr><th></th><th>GPTQ v1 (default)</th><th>GPTQ v2</th><th>SVDQ</th></tr>
 <tr><td><b>Sample prompts</b> used to choose the rounding</td><td>6: two chat, two code, two math. The math ones are GSM8K <i>training</i> questions</td><td>256: 128 general, 64 math, 64 code. None from an exam used here</td><td>the same 256</td></tr>
@@ -448,17 +461,20 @@
 <tr><td>MBPP (code)</td><td><b>68.3%</b></td><td>67.0%</td><td>67.2%</td></tr>
 <tr><td>SVAMP (math)</td><td>86.0%</td><td>86.2%</td><td><b>88.8%</b></td></tr>
 <tr><td>All 764 questions, compared to v1</td><td>–</td><td>−0.7 points (−2.2 to +0.8)</td><td>0.0 points (−1.7 to +1.7)</td></tr>
-<tr><td>Time per forward pass, MBPP</td><td>30.1 ms</td><td>29.8 ms</td><td>36.6 ms</td></tr>
+<tr><td>Same comparison, faster engine minus earlier engine</td><td>−0.2 points (−1.0 to +0.5)</td><td>−0.4 points (−1.3 to +0.5)</td><td>−0.9 points (−2.0 to +0.2)</td></tr>
+<tr><td>Time per forward pass, RTX 4060</td><td>36.9 → <b>33.3 ms</b></td><td>not measured (same format as v1)</td><td>40.7 → <b>27.9 ms</b></td></tr>
+<tr><td>Time per forward pass, L4</td><td>28.1 → <b>25.0 ms</b></td><td>28.8 → <b>25.5 ms</b></td><td>34.0 → <b>24.5 ms</b></td></tr>
 <tr><td>GPU memory</td><td>7038 MB</td><td>7038 MB</td><td>7724 MB</td></tr>
 <tr><td>Ready to run</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq_v2.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_svdq.eng">5.28 GB file</a></td></tr>
 <tr><td>Weights only</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq">gptq/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq_v2">gptq_v2/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/svdq">svdq/</a></td></tr>
 </table></div>
 <ul class="dul">
 <li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>
-<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average but is slower: reading the weights takes most of the time, so smaller activations save little, and the correction is extra work.</li>
+<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average. In the earlier engine it was slower, because the correction was extra work. The <a href="#faster">faster engine</a> does that work inside the other steps, so each pass is now the quickest on the RTX 4060 and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ still gets fewer. It needs about 0.7 GB more memory.</li>
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
+<li><b>Did the faster engine cost quality?</b> Not measurably, but I can't rule out a small loss. All three sets scored slightly lower than before. Taken together that is −0.5 points, and the range just includes 0 (−1.1 to +0.1). In a step-by-step check on identical inputs, SVDQ picked the same words as the original model as often as before: 93.2%.</li>
 </ul>
-<p class="cap">All three measured on an NVIDIA L4, 64 steps, 3 seeds; 164 HumanEval questions, 200 of each other exam. v2 and SVDQ have not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+<p class="cap">Exam scores: earlier engine on an NVIDIA L4, 64 steps, 3 seeds; 164 HumanEval questions, 200 of each other exam. The faster engine scores 66.7, 88.7, 66.2 and 85.5 with v2, and 65.4, 88.2, 65.8 and 88.0 with SVDQ (same order as the table). Times are old → new engine. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
 </div>
 
 <details>
@@ -514,9 +530,9 @@
 <p class="cap">Every stage is checked against the bf16 reference and its golden tensors. Each reply block runs up to 64 forwards at 128 tokens, CUDA-graphed, then one clean pass writes its K/V into the cache.</p>
 <ul>
 <li><code>tools/convert.py</code>: packs weights into tensor-core fragment order (W4 g128 trunk, W8 head and input projection, normalized fp16 embedding) and precomputes the modulation tables per (steps, step).</li>
-<li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>, <code>gemm_a4.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant, int8 activations, or SVDQ's int4 activations plus low-rank branch).</li>
+<li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>, <code>gemm_a4.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant, int8 activations, or SVDQ's int4 activations plus low-rank branch). <code>src/head.cu</code>: the int8 output head.</li>
 <li><code>src/attn.cu</code>: flash attention with fp16 or fp8 KV. <code>src/ops.cu</code>: adaLN/LN, QK-RMSNorm + RoPE, SwiGLU, residual gates.</li>
-<li><code>src/sampler.cu</code>: Philox noise, SDE backtrack, sparse top-p clean estimate with dense fallback.</li>
+<li><code>src/sampler.cu</code>: Philox noise, SDE backtrack, sparse top-p clean estimate that opens only the vocabulary chunks it needs, with dense fallback.</li>
 <li><code>src/engine.cu</code>: loading, the forward pass as CUDA graphs, and the generation loop. <code>src/main.cpp</code> builds the <code>flung_engine</code> binary.</li>
 </ul>
 </section>
@@ -550,8 +566,8 @@ python tools/flung "..." --no-a8                         # 16-bit activations: s
 <span class="eyebrow">9 · Honest edges</span>
 <h2>Limitations and what's not done</h2>
 <ul>
-<li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). GPTQ v2, SVDQ and the original model were measured on an NVIDIA L4. Nothing else is tested.</li>
-<li><b>The coding score is 2 points under the lab's</b> (68.7 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
+<li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). GPTQ v2 and the original model were measured only on an NVIDIA L4. Nothing else is tested.</li>
+<li><b>The coding score is 2 points under the lab's</b> (68.9 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
 <li><b>Sometimes it writes broken code</b>, such as <code>range(1 1)</code>. The original model does this too, and I see no sign that 4-bit makes it worse.</li>
 <li><b>It won't copy the original word for word.</b> Tiny rounding differences add up, so left to run on its own it can phrase an answer differently. The 8-bit version stays closer for longer.</li>
 <li><b>Speed varies</b> from question to question, because some blocks settle sooner than others.</li>

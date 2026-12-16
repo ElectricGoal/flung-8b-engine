@@ -166,6 +166,14 @@
     barChart(c, [{ label: 'tokens per second, math questions (higher is better)', vals: [73.1, 115.0] }], { max: 160, cls: ['c', ''], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [160, '160 tok/s']], scale: 'tokens per second for both tok/s rows, 0 to 160 (higher is faster)' });
     c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--coral)"></i>16-bit activations (<code>--no-a8</code>)</span><span><i class="sw" style="background:var(--teal)"></i>8-bit activations, W4A8 (default)</span>'));
   }
+  if ((c = $('newengine'))) {
+    barChart(c, [
+      { label: 'SVDQ, RTX 4060', vals: [40.7, 27.9] }, { label: 'GPTQ v1 (default), RTX 4060', vals: [36.9, 33.3] },
+      { label: 'SVDQ, NVIDIA L4', vals: [34.0, 24.5] }, { label: 'GPTQ v1 (default), NVIDIA L4', vals: [28.1, 25.0] },
+      { label: 'GPTQ v2, NVIDIA L4', vals: [28.8, 25.5] }
+    ], { max: 45, dec: true, unit: ' ms', cls: ['c', ''], ticks: [[0, '0 ms'], [10, ''], [20, '20<span class="u"> ms</span>'], [30, ''], [45, '45 ms']], scale: 'milliseconds per forward pass, 0 to 45 (lower is faster)' });
+    c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--coral)"></i>earlier engine</span><span><i class="sw" style="background:var(--teal)"></i>faster engine</span>'));
+  }
   var names = ['W4A16 (16-bit activations)', 'W4A8 (default)', 'wait for 6 stable steps, not 4', 'at most 32 steps, not 64', '8-bit qkv + proj, 8-bit cache', '8-bit proj + late mlp2, 8-bit cache', '8-bit trunk (W8), 8-bit cache'];
   var gsm = [[89.5, [89.5, 89.5, 89.5]], [88.33, [88.0, 88.5, 88.5]], [89.5, [90.0, 89.0, 89.5]], [89.5, [89.5, 90.0, 89.0]], [89.83, [88.0, 91.0, 90.5]], [89.67, [87.5, 90.5, 91.0]], [null, []]];
   var he = [[68.09, [68.9, 66.46, 68.9]], [68.70, [67.68, 67.68, 70.73]], [68.29, [71.34, 66.46, 67.07]], [66.66, [64.63, 67.68, 67.68]], [66.87, [68.29, 67.07, 65.24]], [68.09, [68.9, 65.85, 69.51]], [68.90, [69.51, 67.68, 69.51]]];

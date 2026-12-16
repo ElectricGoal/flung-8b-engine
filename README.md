@@ -12,16 +12,16 @@ NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, 3 seeds, default W4A8 engine. 
 
 | | Engine | Original bf16, run by me | Original bf16, lab's number |
 |---|---|---|---|
-| GSM8K (200 problems) | 88.3 | not run | 87.9 |
-| HumanEval (164 problems) | 68.7 | 68.9 | 70.7 |
-| Speed, GSM8K / HumanEval prompts | 115 / 160 tok/s | n/a | n/a |
-| Peak VRAM during eval | 6978 MB | does not fit in 8 GB | n/a |
+| GSM8K (200 problems) | 89.2 | not run | 87.9 |
+| HumanEval (164 problems) | 68.9 | 68.9 | 70.7 |
+| Speed, GSM8K / HumanEval prompts | 134 / 181 tok/s | n/a | n/a |
+| Peak VRAM during eval | 6981 MB | does not fit in 8 GB | n/a |
 | Context | ~4.7k tokens (fp16 KV), ~9.8k (`--kv-fp8`) | n/a | n/a |
 | Reliable recall | ~4k tokens | ~4k tokens (same failures) | n/a |
 
 The context figures are interpolated under a 7.3 GB budget, not measured. Longer prompts fit, but past ~4k tokens the model itself stops using early text well: a fact hidden near the start of an 8k prompt is missed, while one near the end is found. The original bf16 model fails the same prompts, so this is a model limit, not the quantization (details in [RESULTS.md](RESULTS.md#recall-quality-past-4k-tokens)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
 
-I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4, and the engine scores 68.7 with the same scorer. The difference is within noise, so I see no measurable quality loss from the 4-bit weights ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
+I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4, and the engine also scores 68.9 with the same scorer. The difference is within noise, so I see no measurable quality loss from the 4-bit weights ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
 
 ## Requirements
 
@@ -100,7 +100,7 @@ build/flung_engine out/flung8b.eng [--steps 64|32] [--seed N] [--max-new N] [--c
 
 ## Weight versions
 
-Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have a reason not to: the others do not score measurably better. SVDQ is the fastest on the RTX 4060 but needs 0.7 GB more VRAM.
+Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have a reason not to: the others do not score measurably better. SVDQ takes the least time per forward on the RTX 4060, is about level with GPTQ on the L4, and needs 0.7 GB more VRAM.
 
 | | GPTQ v1 (default) | GPTQ v2 | SVDQ |
 |---|---|---|---|
@@ -111,8 +111,9 @@ Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have 
 | HumanEval / GSM8K | 68.7 / 88.3 | 65.9 / 89.3 | 65.2 / 89.5 |
 | MBPP / SVAMP | 68.3 / 86.0 | 67.0 / 86.2 | 67.2 / 88.8 |
 | All 764 problems, minus v1 (95% CI) | | -0.7 (-2.2 to +0.8) | 0.0 (-1.7 to +1.7) |
-| Speed on the RTX 4060 | 33.3 ms per forward | same as v1 | 27.9 ms per forward |
-| Speed on an L4 with the earlier engine, MBPP / SVAMP | 128 / 129 tok/s | 127 / 132 tok/s | 80 / 105 tok/s |
+| Time per forward, RTX 4060 | 33.3 ms | not run | 27.9 ms |
+| Time per forward, L4 | 25.0 ms | 25.5 ms | 24.5 ms |
+| Speed on an L4, MBPP / SVAMP (seed 1973) | 147 / 146 tok/s | 137 / 150 tok/s | 114 / 139 tok/s |
 | VRAM on an L4 | 7038 MB | 7038 MB | 7724 MB |
 
 The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. v2 itself was not run on the RTX 4060. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).

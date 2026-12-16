@@ -144,25 +144,39 @@ MBPP and SVAMP, run on the same L4. v1's HumanEval and GSM8K runs were on anothe
   fp16 branch added work. The next section fixes that. The new engine was not timed on the L4.
 - SVDQ needs about 0.7 GB more than v1, so on an 8 GB card use `--kv-fp8` or a smaller `--ctx` if other programs need VRAM.
 
-### Faster engine (branch `exp/svdq-speed`)
-The speed table above is the engine before this change. RTX 4060 laptop, graphed ms/forward, gsm8k0, stop rule off, fp8 KV, median of 7
-runs alternating old and new (old = 26bbea0):
+### Faster engine
+The speed table above is the engine before this change. Graphed ms/forward, gsm8k0, stop rule off, fp8 KV, median of 7 runs alternating old
+and new (old = 26bbea0):
 
-| | old | new | |
+| | RTX 4060 old | new | | L4 old | new | |
+|---|---|---|---|---|---|---|
+| SVDQ | 40.7 | 27.9 | -32% | 34.0 | 24.5 | -28% |
+| GPTQ v1 | 36.9 | 33.3 | -10% | 28.1 | 25.0 | -11% |
+| GPTQ v2 | not run | not run | | 28.8 | 25.5 | -11% |
+
+v2 ran after the others on an already warm GPU; its format is the same as v1's. On the L4 with humaneval0: SVDQ 34.5 -> 24.7, v1 28.5 -> 25.3, v2
+29.0 -> 25.6. Under the steady load of the exams the L4 reaches its 72 W limit and lowers its clock. MBPP / SVAMP, seed 1973, old -> new tok/s:
+
+| | MBPP | SVAMP | ms/forward MBPP / SVAMP |
 |---|---|---|---|
-| SVDQ | 40.7 | 27.9 | -32% |
-| GPTQ v1 | 36.9 | 33.3 | -10% |
+| SVDQ | 79 -> 114 | 106 -> 139 | 36.4 -> 26.3 / 37.3 -> 26.9 |
+| GPTQ v1 | 127 -> 147 | 130 -> 146 | 30.0 -> 26.5 / 29.8 -> 26.6 |
+| GPTQ v2 | 124 -> 137 | 134 -> 150 | 29.7 -> 26.4 / 29.9 -> 26.8 |
 
-Same engine files. SVDQ is now the faster format on this GPU. VRAM is unchanged: SVDQ needs 7650 MB at ctx 4096 with fp16 KV.
+Same engine files. Per forward SVDQ is now clearly the fastest on the RTX 4060 and about level with GPTQ on the L4. Tokens per second also depend on
+how long the replies are and how many forwards they take, so SVDQ can still be lower there, as on MBPP. VRAM is unchanged: SVDQ needs 7650 MB at ctx 4096 with fp16 KV.
 
-Scores of the new engine on the RTX 4060 against the L4 runs above (tags `fast_svdq`, `fast_gptq`, binary 58e854cd, 64 steps, same 3 seeds):
+Scores of the new engine against the runs above, 64 steps, same 3 seeds. SVDQ and v1 ran on the RTX 4060 (tags `fast_svdq`, `fast_gptq`), v2 on the
+L4 (`l4_fast_gptq_v2`). The two GPUs give the same replies: 800 of 800 for SVDQ and v1 on MBPP and SVAMP, seed 1973 (`l4_fast_svdq`, `l4_fast_gptq`).
 
 | | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems, new minus old |
 |---|---|---|---|---|---|
 | SVDQ | 65.44 (64.63/68.29/63.41) | 88.17 (88.5/90.0/86.0) | 65.83 (65.0/66.5/66.0) | 88.00 (89.5/87.5/87.0) | -0.87 [-2.01, 0.22] p=0.35 |
 | GPTQ v1 | 68.90 (67.68/67.68/71.34) | 89.17 (87.5/89.5/90.5) | 67.67 (67.0/67.5/68.5) | 84.83 (85.5/84.5/84.5) | -0.22 [-1.0, 0.52] p=1.0 |
+| GPTQ v2 | 66.66 (63.41/66.46/70.12) | 88.67 (88.5/89.5/88.0) | 66.17 (67.5/68.0/63.0) | 85.50 (86.0/85.5/85.0) | -0.39 [-1.31, 0.52] p=0.21 |
 
-- No measurable loss, but the SVDQ range does not rule out a loss of up to 2 points.
+- No set shows a measurable loss, but all three moved down. Averaged over the three, the change is -0.49 [-1.08, 0.07]: just inside noise, so a
+  loss of about half a point is possible. The int8 output head is the main approximation all three share.
 - So I also compared SVDQ per step on the bf16 reference's own inputs (8 golden runs of 4 prompts, 187 steps). Argmax agreement with bf16: old
   93.18%, new 93.15%, difference -0.03 [-0.33, 0.26]. Relative x0 error: 0.217 old, 0.210 new. The int8 head alone changes agreement by -0.02 [-0.06, 0.03].
 
