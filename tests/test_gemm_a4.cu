@@ -1,4 +1,4 @@
-// Checks gemm_a4() (W4A4 + low rank) against tests/make_gemm_case.py OUT N K 4 RANK: test_gemm_a4 case.bin [splits]
+// Checks gemm_a4() (W4A4 + low rank) against tests/make_gemm_case.py OUT N K 4 RANK: test_gemm_a4 case.bin [splits], splits 0: the SwiGLU path (K = 3584)
 // The expected output uses the same 4-bit activations, so this is the kernel's own error, not the quantization error.
 #include <cmath>
 #include <type_traits>
@@ -9,7 +9,8 @@ int main(int argc, char** argv) {
   FILE* f = argc > 1 ? fopen(argv[1], "rb") : nullptr;
   int hd[4];
   if (!f || fread(hd, 4, 4, f) != 4 || hd[2] != 44) return 2;
-  const int n = hd[0], k = hd[1], rank = hd[3], splits = argc > 2 ? atoi(argv[2]) : 1;
+  const int n = hd[0], k = hd[1], rank = hd[3], sp = argc > 2 ? atoi(argv[2]) : 1, splits = sp ? sp : 1;
+  const bool glu = !sp;
   bool ok = true;
   auto load = [&](size_t bytes) {  // next tensor of the file, on the device
     std::vector<uint8_t> h(bytes);
@@ -34,11 +35,33 @@ int main(int argc, char** argv) {
   float* dc;
   void* S;
   uint32_t* Z;
-  CK(cudaMalloc(&b.a, 64ull * k)); CK(cudaMalloc(&b.sa, 2ull * k * 4)); CK(cudaMalloc(&b.sm, 128ull * (k / 64 + 15) * 2)); CK(cudaMalloc(&b.t, 128ull * 128 * 4)); CK(cudaMalloc(&dc, got.size() * 4));
+  CK(cudaMalloc(&b.a, 64ull * k)); CK(cudaMalloc(&b.sa, 4ull * k * 4)); CK(cudaMalloc(&b.sm, 128ull * (k / 64 + 15) * 2)); CK(cudaMalloc(&b.t, 128ull * 128 * 4)); CK(cudaMalloc(&dc, got.size() * 4));
   CK(cudaMalloc(&S, static_cast<size_t>(k) / 64 * n * 2)); CK(cudaMalloc(&Z, static_cast<size_t>(k) / 64 * n / 2));
   pack_scales_a4(s, m, S, Z, n, k, 0);
   L.S = S, L.Z = Z;
-  gemm_a4(x, L, b, dc, splits, 0);
+  float* h;       // x as fp32 with identity LN statistics and modulation, for the SwiGLU path
+  float2* stats;
+  half* mod;
+  FwdParams* p;
+  CK(cudaMalloc(&h, 128ull * k * 4)); CK(cudaMalloc(&stats, 128 * 8)); CK(cudaMalloc(&mod, 6ull * k * 2)); CK(cudaMalloc(&p, sizeof(FwdParams)));
+  if (glu) {
+    if (k != D) return 2;
+    std::vector<half> xh(128ull * k);
+    std::vector<float> hh(xh.size());
+    CK(cudaMemcpy(xh.data(), x, xh.size() * 2, cudaMemcpyDeviceToHost));
+    for (size_t i = 0; i < xh.size(); i++) hh[i] = __half2float(xh[i]);
+    CK(cudaMemcpy(h, hh.data(), hh.size() * 4, cudaMemcpyHostToDevice));
+    const std::vector<float2> st(128, make_float2(0.f, 1.f));
+    CK(cudaMemcpy(stats, st.data(), 128 * 8, cudaMemcpyHostToDevice));
+    CK(cudaMemset(mod, 0, 6ull * k * 2));
+    const FwdParams hp{128, 0, 0, 128, mod};
+    CK(cudaMemcpy(p, &hp, sizeof(hp), cudaMemcpyHostToDevice));
+    pair_glu(L);
+  }
+  auto gemm = [&](const QLinear& W) {
+    if (glu) gemm_a4_ln_glu(h, stats, p, 0, 0, W, b, reinterpret_cast<half*>(dc), 0);
+    else gemm_a4(x, W, b, dc, splits, 0);
+  };
   // time it on copies of the weights that together exceed the L2, as in the engine, where every layer has its own
   auto dup = [&](auto&& p, size_t bytes) {
     void* d;
@@ -52,7 +75,7 @@ int main(int argc, char** argv) {
     if (rank) dup(l.down, 128ull * k * 2), dup(l.up, static_cast<size_t>(n) * rank * 2);
   }
   auto run = [&](int reps) {
-    for (int i = 0; i < reps; i++) gemm_a4(x, ls[i % ls.size()], b, dc, splits, 0);
+    for (int i = 0; i < reps; i++) gemm(ls[i % ls.size()]);
   };
   run(2000);  // warm up until the GPU clock is at its load level
   CK(cudaDeviceSynchronize());
@@ -66,12 +89,20 @@ int main(int argc, char** argv) {
   cudaEventElapsedTime(&ms, e0, e1);
   CK(cudaMemcpy(got.data(), dc, nc * splits * 4, cudaMemcpyDeviceToHost));
   double err = 0, ref = 0;
-  for (size_t i = 0; i < nc; i++) {
+  if (glu) {
+    const half* u = reinterpret_cast<const half*>(got.data());
+    for (size_t i = 0; i < nc / 2; i++) {
+      const size_t at = i / (n / 2) * n + i % (n / 2);
+      const double want = c[at] / (1. + std::exp(-c[at])) * c[at + n / 2], e = __half2float(u[i]) - want;
+      err += e * e, ref += want * want;
+    }
+  }
+  for (size_t i = 0; i < nc && !glu; i++) {
     float v = 0;
     for (int s = 0; s < splits; s++) v += got[s * nc + i];
     err += (v - c[i]) * static_cast<double>(v - c[i]), ref += c[i] * static_cast<double>(c[i]);
   }
   const double rel = std::sqrt(err / ref);
-  printf("w4a4 N=%d K=%d rank=%d splits=%d rel=%.2e  %.3f ms\n", n, k, rank, splits, rel, ms / 200);
+  printf("w4a4 N=%d K=%d rank=%d splits=%d rel=%.2e  %.3f ms\n", n, k, rank, sp, rel, ms / 200);
   return rel < 2e-3 ? 0 : 1;
 }

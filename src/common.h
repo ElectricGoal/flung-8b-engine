@@ -40,7 +40,7 @@ struct QLinear {
 
 struct A4Scratch {
   uint32_t* a;  // [K/64][8][32][4] int4 activations in mma fragment order
-  float* sa;    // [K/64][8][8][2] group scales
+  float* sa;    // [K/64][8][8][4] group scales
   half* sm;     // [K/1024 rounded up][8][32][8] scale * code sum, fragment order
   int* t;       // [128, 128] V x in fixed point
 };
@@ -69,7 +69,10 @@ void gemm_a8(const int8_t* A, const float* sa, const int* ag, const QLinear& W, 
 // gemm_a4.cu (W4A4 + low rank): quantizes x itself. pack_scales_a4 makes QLinear::S [N/32][K/64][64 B], Z [N/32][K/64][16 B].
 void pack_scales_a4(const half* s, const half* m, void* S, uint32_t* Z, int N, int K, cudaStream_t st);
 void gemm_a4(const half* x, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st);
-// the same with x = LN(h) + modulation (stats: residual() in ops.cu) and x = SwiGLU(Cin); Cin may be C
-void ln_mod_gemm_a4(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
-                    const A4Scratch& b, float* C, int splits, cudaStream_t st);
-void swiglu_gemm_a4(const float* Cin, int splits_in, const QLinear& W, const A4Scratch& b, float* C, int splits, cudaStream_t st);
+// the same with x = LN(h) + modulation (stats: residual() in ops.cu); _glu: u [128][N/2] = SwiGLU of the output, for a W
+// whose columns pair_glu() has reordered in place (w, S, Z, up)
+void gemm_a4_ln(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                const A4Scratch& b, float* C, int splits, cudaStream_t st);
+void pair_glu(const QLinear& W);
+void gemm_a4_ln_glu(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                    const A4Scratch& b, half* u, cudaStream_t st);

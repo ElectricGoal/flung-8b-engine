@@ -17,7 +17,7 @@
 namespace {
 
 constexpr int SPLIT_QKV = 2, SPLIT_PROJ = 4, SPLIT_MLP0 = 1, SPLIT_MLP2 = 5, SPLIT_SCP = 4;
-constexpr int SPLIT4_QKV = 1, SPLIT4_PROJ = 3, SPLIT4_MLP0 = 1, SPLIT4_MLP2 = 3;  // W4A4
+constexpr int SPLIT4_QKV = 1, SPLIT4_PROJ = 3, SPLIT4_MLP2 = 3;  // W4A4
 constexpr int NUCLEUS_CAP = 16384;
 constexpr int ROPE_MAX = 16384 + 2 * BLK;
 
@@ -131,6 +131,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
     proj_.push_back(lin(b + "attn.proj"));
     mlp0_.push_back(lin(b + "mlp.0"));
     mlp2_.push_back(lin(b + "mlp.2"));
+    if (mlp0_[l].abits == 4) pair_glu(mlp0_[l]);
     for (auto* v : {&qkv_, &proj_, &mlp0_, &mlp2_}) {
       v->back().acc16 = acc16;
       if (v->back().abits != qkv_[0].abits) throw std::runtime_error("W4A4 must cover all trunk linears or none: " + b);
@@ -154,7 +155,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   vc_ = dalloc<uint8_t>(kv_bytes);
   h_ = dalloc<float>(BLK * D);
   if (has_svdq) {
-    a4_ = {dalloc<uint32_t>(BLK * FF / 8), dalloc<float>(BLK * (FF / 64)), dalloc<half>(BLK * ((FF / 64 + 15) / 16 * 16)),
+    a4_ = {dalloc<uint32_t>(BLK * FF / 8), dalloc<float>(BLK * (FF / 64) * 2), dalloc<half>(BLK * ((FF / 64 + 15) / 16 * 16)),
            dalloc<int>(BLK * BLK)};
     stats_ = dalloc<float2>(BLK);
   }
@@ -237,7 +238,7 @@ void Engine::forward(bool head, FILE* dump) {
     uint8_t* vc = vc_ + l * lstride;
     const bool a4 = qkv_[l].abits == 4;
     if (a4) {
-      ln_mod_gemm_a4(h_, stats_, params_, l, 0, qkv_[l], a4_, c_, SPLIT4_QKV, st_);
+      gemm_a4_ln(h_, stats_, params_, l, 0, qkv_[l], a4_, c_, SPLIT4_QKV, st_);
     } else if (use_a8(qkv_[l], 0)) {
       ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 0, st_);
       mark("ln_mod");
@@ -264,7 +265,7 @@ void Engine::forward(bool head, FILE* dump) {
     residual(h_, c_, a4 ? SPLIT4_PROJ : SPLIT_PROJ, params_, l, 0, nullptr, stats_, st_);
     mark("residual");
     if (a4) {
-      ln_mod_gemm_a4(h_, stats_, params_, l, 1, mlp0_[l], a4_, c_, SPLIT4_MLP0, st_);
+      gemm_a4_ln_glu(h_, stats_, params_, l, 1, mlp0_[l], a4_, u_, st_);
     } else if (use_a8(mlp0_[l], 2)) {
       ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 1, st_);
       mark("ln_mod");
@@ -276,7 +277,7 @@ void Engine::forward(bool head, FILE* dump) {
     }
     mark("gemm_mlp0");
     if (a4) {
-      swiglu_gemm_a4(c_, SPLIT4_MLP0, mlp2_[l], a4_, c_, SPLIT4_MLP2, st_);
+      gemm_a4(u_, mlp2_[l], a4_, c_, SPLIT4_MLP2, st_);
     } else if (use_a8(mlp2_[l], 3)) {
       swiglu_quant(c_, SPLIT_MLP0, qa_, sa_, ag_, st_);
       mark("swiglu");
