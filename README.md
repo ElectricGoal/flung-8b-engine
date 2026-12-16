@@ -10,22 +10,22 @@ Ready-to-use engine files (no conversion needed): <https://huggingface.co/Electr
 
 NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, 3 seeds, default W4A8 engine. Full tables are in [RESULTS.md](RESULTS.md) and [eval/README.md](eval/README.md).
 
-| | Engine | Lab bf16 |
-|---|---|---|
-| GSM8K (200 problems) | 88.3 | 87.9 |
-| HumanEval (164 problems) | 68.7 | 70.7 |
-| Speed, GSM8K / HumanEval prompts | 115 / 160 tok/s | n/a |
-| Peak VRAM during eval | 6978 MB | does not fit in 8 GB |
-| Context | ~4.7k tokens (fp16 KV), ~9.8k (`--kv-fp8`) | n/a |
-| Reliable recall | ~4k tokens | ~4k tokens (same failures) |
+| | Engine | Original bf16, run by me | Original bf16, lab's number |
+|---|---|---|---|
+| GSM8K (200 problems) | 88.3 | not run | 87.9 |
+| HumanEval (164 problems) | 68.7 | 68.9 | 70.7 |
+| Speed, GSM8K / HumanEval prompts | 115 / 160 tok/s | n/a | n/a |
+| Peak VRAM during eval | 6978 MB | does not fit in 8 GB | n/a |
+| Context | ~4.7k tokens (fp16 KV), ~9.8k (`--kv-fp8`) | n/a | n/a |
+| Reliable recall | ~4k tokens | ~4k tokens (same failures) | n/a |
 
 The context figures are interpolated under a 7.3 GB budget, not measured. Longer prompts fit, but past ~4k tokens the model itself stops using early text well: a fact hidden near the start of an 8k prompt is missed, while one near the end is found. The original bf16 model fails the same prompts, so this is a model limit, not the quantization (details in [RESULTS.md](RESULTS.md#recall-quality-past-4k-tokens)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
 
-I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 66.7, and the engine scores 68.7 with the same scorer. The difference is within noise, so I see no measurable quality loss from the 4-bit weights ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
+I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4, and the engine scores 68.7 with the same scorer. The difference is within noise, so I see no measurable quality loss from the 4-bit weights ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
 
 ## Requirements
 
-- NVIDIA GPU with sm_89 (built and measured only on an NVIDIA RTX 4060 with 8 GB VRAM, 16 GB RAM), nvcc 13.5, CMake, Ninja.
+- NVIDIA GPU with sm_89 (main machine: NVIDIA RTX 4060 with 8 GB VRAM, 16 GB RAM, nvcc 13.5; also run on an NVIDIA L4 with CUDA 13.0), CMake, Ninja.
 - Python with `torch`, `numpy`, `safetensors`, `tokenizers` and `jinja2` for the converter and `tools/flung`. Versions I used are pinned under [Pinned versions](#pinned-versions).
 - Disk: 4.6 GB for the engine file, plus 23 GB for the original bf16 model and the GPTQ weights if you convert it yourself (Option B).
 - RAM: converting (Option B) peaks at about 7.4 GB, so 16 GB is enough.
@@ -68,6 +68,8 @@ python tools/check_convert.py models/flung-8b out/flung8b.eng
 
 The GPTQ weights are on Hugging Face, not in this repo, because of their size. With them the converter builds the same file as Option A. Without `--gptq` it uses plain round-to-nearest W4, which is lower quality (see [RESULTS.md](RESULTS.md)).
 
+Two other weight versions are available the same way, see [Weight versions](#weight-versions).
+
 ### Step 3. Run
 
 ```sh
@@ -96,6 +98,49 @@ build/flung_engine out/flung8b.eng [--steps 64|32] [--seed N] [--max-new N] [--c
 
 **Remote build.** If the GPU box is a different machine, `FLUNG_HOST=user@host ./sync.sh 'ninja -C build'` rsyncs the repo (without models, golden, eval, venvs) and runs the command there. `FLUNG_REMOTE_PATH` optionally sets the remote `PATH`.
 
+## Weight versions
+
+Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have a reason not to: the others are not measurably better, and SVDQ is slower.
+
+| | GPTQ v1 (default) | GPTQ v2 | SVDQ |
+|---|---|---|---|
+| Folder on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) | `gptq/`, ready-made as `flung8b_gptq.eng` | `gptq_v2/` | `svdq/` |
+| Calibrated on | 6 prompts, 2 of them GSM8K training questions | 256 prompts (general, math, code), none from a benchmark used here | same 256 prompts |
+| Activations | int8 | int8 | int4, plus a rank-128 fp16 branch |
+| HumanEval / GSM8K | 68.7 / 88.3 | 65.9 / 89.3 | 65.2 / 89.5 |
+| MBPP / SVAMP | 68.3 / 86.0 | 67.0 / 86.2 | 67.2 / 88.8 |
+| All 764 problems, minus v1 (95% CI) | | -0.7 (-2.2 to +0.8) | 0.0 (-1.7 to +1.7) |
+| Speed on an L4, MBPP / SVAMP | 128 / 129 tok/s | 127 / 132 tok/s | 80 / 105 tok/s |
+| VRAM on an L4 | 7038 MB | 7038 MB | 7724 MB |
+
+The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. Only v1 was measured on the RTX 4060. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
+
+To use v2 or SVDQ, convert it yourself. You need the original model and tokenizer from Option B above:
+
+```sh
+# GPTQ v2 (5.4 GB download)
+hf download ElectricGoal/flung-8b-engine --include "gptq_v2/*" --local-dir golden/quant
+python tools/convert.py models/flung-8b out/flung8b_v2.eng --gptq golden/quant/gptq_v2
+
+# SVDQ (6 GB download). On an 8 GB card add --kv-fp8 or lower --ctx when running it
+hf download ElectricGoal/flung-8b-engine --include "svdq/*" --local-dir golden/quant
+python tools/convert.py models/flung-8b out/flung8b_svdq.eng --svdq golden/quant/svdq
+```
+
+Run one with `python tools/flung "..." --engine out/flung8b_v2.eng`.
+
+## Where the files are
+
+| File | Where to get it |
+|---|---|
+| Engine files `flung8b_gptq.eng` (default), `flung8b_w8.eng` (8-bit control) | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) |
+| 4-bit weights `gptq/`, `gptq_v2/`, `svdq/` | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main) |
+| Original model, its code and tokenizer | [black-forest-labs/flung-8b](https://huggingface.co/black-forest-labs/flung-8b) |
+| Every benchmark reply | this repo, `eval/results/` |
+| Calibration prompts and layer errors of GPTQ v2 and SVDQ | this repo, `golden/quant/refit/` |
+| Golden tensor dumps (many GB, not published) | make them with `python ref/golden.py`, see [golden/README.md](golden/README.md) |
+| Mixed-precision engines mix05, qp, pd (not published, no gain) | rebuild commands in [RESULTS.md](RESULTS.md) |
+
 ## How it works
 
 - **4-bit trunk.** Trunk weights are W4 with group size 128 (GPTQ), the head and input projection are W8. This is what takes 18 GB down to 4.61 GB.
@@ -111,12 +156,12 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 
 | Path | Contents |
 |---|---|
-| `src/` | CUDA/C++ runtime: GEMMs (`gemm.cu`, `gemm_a8.cu`), attention, ops, sampler, engine, `main.cpp` (`flung_engine`) |
+| `src/` | CUDA/C++ runtime: GEMMs (`gemm.cu`, `gemm_a8.cu`, `gemm_a4.cu` for SVDQ), attention, ops, sampler, engine, `main.cpp` (`flung_engine`) |
 | `tools/` | `convert.py` (checkpoint -> engine file), `check_convert.py`, `flung` (chat CLI) |
 | `tests/` | GEMM unit test, kernel parity, golden replay, benchmarks and profiling helpers |
-| `eval/` | GSM8K / HumanEval harness and recorded results, see [eval/README.md](eval/README.md) |
-| `ref/` | Python bf16 reference, quantization study and recipe generators |
-| `golden/` | Recorded bf16 reference runs (noise, per-step and per-layer dumps) and quantization data |
+| `eval/` | GSM8K / HumanEval / MBPP / SVAMP harness and recorded results, see [eval/README.md](eval/README.md) |
+| `ref/` | Python bf16 reference, quantization study, the GPTQ v2 / SVDQ quantizer (`svdq.py`, `svdq_run.py`) and recipe generators |
+| `golden/` | Manifests of the recorded bf16 reference runs, and quantization data (the tensor dumps are not in git, see [Where the files are](#where-the-files-are)) |
 | `recipes/` | Mixed-precision recipes |
 | `docs/` | Source of the project site (GitHub Pages) |
 | `sync.sh` | Remote build helper (see above) |
@@ -125,20 +170,21 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 
 ```sh
 python tests/make_gemm_case.py out/g4.bin 3584 3584 4 && build/test_gemm out/g4.bin 4 1   # GEMM unit test
+python tests/make_gemm_case.py out/a4.bin 3584 3584 4 128 && build/test_gemm_a4 out/a4.bin 1  # same for SVDQ's int4 GEMM
 FLUNG_DUMP=out/dump.bin build/flung_engine out/flung8b.eng --max-new 1 < ids.txt          # per-layer dump
 python tests/parity_layers.py models/flung-8b out/flung8b.eng out/dump.bin "$(cat ids.txt)" # parity vs fp32 CPU reference
-tests/replay_golden.sh natalia_s64          # replay vs golden/<run> (teacher-forced + free)
+tests/replay_golden.sh natalia_s64          # replay vs golden/<run> (teacher-forced + free), needs the golden dumps
 tests/a8_gemm_check.sh                      # W4A8 GEMM vs reference + speed
 tests/long_context.sh 150 [--no-a8|--kv-fp8]  # needle in a ~3.8k-token prompt
 FLUNG_PROFILE=1 build/flung_engine out/flung8b.eng < ids.txt                              # per-op ms per forward
 ```
 
-Test scripts pass extra args to `flung_engine`, so they run W4A8 unless given `--no-a8`. The task evals (GSM8K, HumanEval, 3 seeds, paired comparisons) are documented in [eval/README.md](eval/README.md); results are in [RESULTS.md](RESULTS.md).
+Test scripts pass extra args to `flung_engine`, so they run W4A8 unless given `--no-a8`. The task evals (GSM8K, HumanEval, MBPP, SVAMP, 3 seeds, paired comparisons) are documented in [eval/README.md](eval/README.md); results are in [RESULTS.md](RESULTS.md).
 
 ## Limitations
 
-- Built and measured on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. Nothing else is tested.
-- HumanEval is about 2 pt under the lab number for W4A8 (3-seed mean, within seed noise of the earlier per-token version). The original bf16 model is also under it in my setup (66.7 vs 70.7), so quantization does not explain the gap. The lab's exact prompt and extraction are not published, so I could not close it.
+- Built and tuned on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. It also runs on an NVIDIA L4 (sm_89, CUDA 13.0), where GPTQ v2 and SVDQ were measured. Nothing else is tested.
+- HumanEval is about 2 pt under the lab number for W4A8 (3-seed mean, within seed noise of the earlier per-token version). The original bf16 model is also under it in my setup (68.9 vs 70.7), so quantization does not explain the gap. The lab's exact prompt and extraction are not published, so I could not close it.
 - W4 free-run trajectories diverge from bf16 earlier than a W8 trunk does, and throughput swings with when the stable-stop rule fires.
 - Some HumanEval failures are garbled code (for example `range(1 1)`). The original bf16 model does this too.
 
@@ -148,6 +194,7 @@ nvcc 13.5 (CUDA UMD 13.5, driver 620.85.02), torch 2.15.0+cu132, tokenizers 0.23
 
 ## License and attribution
 
-- Model weights: FLUNG 8B by Black Forest Labs, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). They are not redistributed in this repo; the converted engine files on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) are shared under the same license, non-commercial only.
+- Model weights: FLUNG 8B by Black Forest Labs, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). They are not redistributed in this repo; the converted engine files and 4-bit weights on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) are shared under the same license, non-commercial only.
 - Tokenizer: Qwen3's, Apache 2.0.
+- Calibration prompts in `golden/quant/refit/calib_mixed_prompts.jsonl`: picked from [Dolly 15k](https://huggingface.co/datasets/databricks/databricks-dolly-15k) (Databricks, CC BY-SA 3.0), [MATH](https://huggingface.co/datasets/EleutherAI/hendrycks_math) (MIT) and [CodeAlpaca 20k](https://huggingface.co/datasets/sahil2801/CodeAlpaca-20k) (CC BY 4.0); each keeps its license.
 - Paper: Abdessaied et al., *Towards Training Your Language Flow Model from Scratch*, 2026, arXiv:2612.06003.

@@ -1,6 +1,6 @@
 # FLUNG 8B: sampler and numerics notes for the engine (2026-12-08)
 
-Sources: `models/flung-8b/generation_flung.py`, `modeling_flung.py`, `config.json`, the HF card, and arXiv 2612.06003 (sections after ~40k chars read only as a summary).
+Sources: `generation_flung.py`, `modeling_flung.py`, `config.json` and the model card from [black-forest-labs/flung-8b](https://huggingface.co/black-forest-labs/flung-8b), and arXiv 2612.06003 (sections after ~40k chars read only as a summary).
 These notes add to `PLAN.md`. Each item says whether it is exact or a judgment call.
 
 ## A. Facts from the reference code that the engine must reproduce

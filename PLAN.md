@@ -1,7 +1,7 @@
 # flung_infer_engine — plan (draft, 2026-12-08)
 
 Target: NVIDIA RTX 4060, 8 GB VRAM (sm_89), i7-13700H, 16 GB RAM. Model: black-forest-labs/flung-8b
-(downloading to `models/flung-8b/`, resumable: `models/flung-8b/fetch.sh`, log `fetch.log`).
+(in `models/flung-8b/`: `hf download black-forest-labs/flung-8b --local-dir models/flung-8b`).
 nvcc 13.5 is available at `~/Workspace/relay/toolchain/env/bin/nvcc`.
 
 ## What the model is (from modeling_flung.py / generation_flung.py)
@@ -91,3 +91,5 @@ Linear `L` (bits 4|8 quantized, 16 = fp16 passthrough):
 - Default bits: trunk linears 4 (RTN), `output_head.proj` and `self_cond_proj` 8. Override with
   `--recipe recipe.json` ({name or regex: 4|8|16}); the GPTQ codes via `--gptq golden/quant/gptq`
   (`(q - zero) * scale` is stored as `q * scale + min` with `min = -zero * scale` in fp16).
+- `--svdq DIR` (SVDQ weights): `header.linears[L]` also has `abits` (4) and `rank`, groups are 64, and the linear gets `L.inv_smooth`
+  f32 [K] and `L.down` / `L.up`, the fp16 low-rank branch in 16-bit fragments. Codes are packed for m16n8k64, see `src/gemm_a4.cu`.

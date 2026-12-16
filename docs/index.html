@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612152300">
+<link rel="stylesheet" href="style.css?v=202612162100">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612152300" defer></script>
+<script src="app.js?v=202612162100" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -39,7 +39,7 @@
 <div class="stat"><b>6978 MB</b><span>most GPU memory used during the tests</span></div>
 <div class="stat"><b>~9.8k</b><span>tokens of text fit in memory with the smaller cache (it reliably remembers ~4k)</span></div>
 </div>
-<p class="cap">Default settings, averaged over 3 runs on 200 math and 164 coding problems. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original.</p>
+<p class="cap">Default settings, averaged over 3 runs on 200 math and 164 coding problems. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original. When I ran the original myself, it got 68.9% on the coding test.</p>
 
 <div class="card" id="start">
 <h3>New here? Six words are enough to start</h3>
@@ -198,7 +198,7 @@
 <p>With GPTQ the second weight on its own is less accurate, but the <i>output</i> is closer to correct, and the output is what matters.</p>
 <p><b>The steps I follow</b>, once, on the original model, before the engine ever runs:</p>
 <ol style="margin:.4rem 0;padding-left:1.2rem">
-<li><b>Watch the model work.</b> I run it on six sample prompts (two chat, two code, two math) and record which numbers go into each layer. This shows which inputs are large and which move together.</li>
+<li><b>Watch the model work.</b> I run it on six sample prompts (two chat, two code, two math) and record which numbers go into each layer. This shows which inputs are large and which move together. (A second version, <a href="#versions">GPTQ v2</a>, uses 256 prompts.)</li>
 <li><b>Split the weights into groups of 128.</b> Each group gets its own 16 levels, spread between its smallest and largest weight.</li>
 <li><b>Round and correct.</b> Go through the weights in order. Round one, then nudge the ones still waiting to cancel the error, using what step 1 recorded.</li>
 <li><b>Save the result.</b> Each weight becomes a level number from 0 to 15. With each group's scale and minimum, that is about 4.25 bits per weight instead of 16.</li>
@@ -383,8 +383,8 @@
 <summary>For experts: the remaining HumanEval gap</summary>
 <p>Most of this study was done with the earlier per-token W4A8 build. HumanEval sits 1 to 4 points under the lab number for every config. The original bf16 model does too in my setup, so W4 quantization doesn't explain the gap. What I checked:</p>
 <ul>
-<li>I ran the original bf16 model on the same 164 problems and 3 seeds. It scores 66.7. With the same scorer, the earlier build scores 69.7 (+3.05 points [−0.61, 6.91], p=0.44) and the current default 68.7 (+2.03 [−1.83, 6.1], p=0.71): no measurable loss from 4-bit, and no proof the engine is better.</li>
-<li>Garbled code, such as <code>range(1 1)</code>, shows up in both. Reading the failed replies, I count 12 for bf16 and 6 for the engine, plus 3 unclear ones. These are small counts and a judgement call.</li>
+<li>I ran the original bf16 model on the same 164 problems and 3 seeds, on an NVIDIA L4. It scores 68.9. With the same scorer, the current default scores 68.7 (−0.20 points [−3.86, 3.25], p=0.54) and the earlier build 69.7 (+0.81 [−2.24, 3.86], p=1.0): no measurable loss from 4-bit. An earlier run of the original scored 66.7; the two runs differ by no more than noise.</li>
+<li>Garbled code, such as <code>range(1 1)</code>, shows up in both: 8 of 492 replies are not valid Python for bf16, 5 of 492 for the default engine.</li>
 <li>The lab doesn't publish its prompt, code extraction or problem count. I read my sampler against <code>generation_flung.py</code> and found no difference.</li>
 <li>Of 150 failures in 492 (earlier W4A8 build), 133 are plain wrong logic. A few are an unpaired code fence, which I fixed in the extraction; that accounts for 0.2 to 0.6 pt.</li>
 <li>Two other prompts I tried (bare stub, EvalPlus-style) scored lower than mine.</li>
@@ -404,7 +404,7 @@
 <div class="tw"><table>
 <tr><th>exam</th><th>what it asks</th><th>my default engine</th><th>the lab's original</th></tr>
 <tr><td><b>GSM8K</b></td><td>School math word problems. I use 200.</td><td><b>88.3%</b>, about 177 of 200 right</td><td>87.9%</td></tr>
-<tr><td><b>HumanEval</b></td><td>164 small Python tasks. The code has to pass hidden tests.</td><td><b>68.7%</b>, about 113 of 164 right</td><td>70.7% (66.7% when I ran it myself)</td></tr>
+<tr><td><b>HumanEval</b></td><td>164 small Python tasks. The code has to pass hidden tests.</td><td><b>68.7%</b>, about 113 of 164 right</td><td>70.7% (68.9% when I ran it myself)</td></tr>
 </table></div>
 <ul class="dul">
 <li><b>Why several dots?</b> The model starts from random noise, so each run is a little different, like the same student taking the exam on different days. A <b>seed</b> picks the noise. I run 3 seeds: each small dot is one run, and the big dot is the average.</li>
@@ -435,6 +435,31 @@
 <p class="cap">Longer bars are better. Speed depends on the question: the sooner the words settle, the fewer steps it takes. So I average over many questions. For the curious: reply tokens divided by total time, including reading the prompt.</p>
 </div>
 
+<div class="card" id="versions">
+<h3>Three sets of weights: GPTQ v1, GPTQ v2 and SVDQ</h3>
+<p style="margin-top:0">I shrank the same model in three ways and gave each the same four exams. <b>v1 is the default.</b> None of the others is measurably better.</p>
+<div class="tw"><table>
+<tr><th></th><th>GPTQ v1 (default)</th><th>GPTQ v2</th><th>SVDQ</th></tr>
+<tr><td><b>Sample prompts</b> used to choose the rounding</td><td>6: two chat, two code, two math. The math ones are GSM8K <i>training</i> questions</td><td>256: 128 general, 64 math, 64 code. None from an exam used here</td><td>the same 256</td></tr>
+<tr><td><b>Weights</b></td><td>4-bit</td><td>4-bit</td><td>4-bit, plus a small 16-bit correction</td></tr>
+<tr><td><b>Activations</b></td><td>8-bit</td><td>8-bit</td><td>4-bit</td></tr>
+<tr><td>HumanEval (code)</td><td><b>68.7%</b></td><td>65.9%</td><td>65.2%</td></tr>
+<tr><td>GSM8K (math)</td><td>88.3%</td><td>89.3%</td><td><b>89.5%</b></td></tr>
+<tr><td>MBPP (code)</td><td><b>68.3%</b></td><td>67.0%</td><td>67.2%</td></tr>
+<tr><td>SVAMP (math)</td><td>86.0%</td><td>86.2%</td><td><b>88.8%</b></td></tr>
+<tr><td>All 764 questions, compared to v1</td><td>–</td><td>−0.7 points (−2.2 to +0.8)</td><td>0.0 points (−1.7 to +1.7)</td></tr>
+<tr><td>Time per forward pass, MBPP</td><td>30.1 ms</td><td>29.8 ms</td><td>36.6 ms</td></tr>
+<tr><td>GPU memory</td><td>7038 MB</td><td>7038 MB</td><td>7724 MB</td></tr>
+<tr><td>Download</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq">gptq/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq_v2">gptq_v2/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/svdq">svdq/</a></td></tr>
+</table></div>
+<ul class="dul">
+<li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>
+<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average but is slower: reading the weights takes most of the time, so smaller activations save little, and the correction is extra work.</li>
+<li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
+</ul>
+<p class="cap">All three measured on an NVIDIA L4, 64 steps, 3 seeds; 164 HumanEval questions, 200 of each other exam. v2 and SVDQ have not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+</div>
+
 <details>
 <summary>For experts: full results table (per-seed numbers, paired CIs, VRAM)</summary>
 <p>GSM8K-200 and HumanEval-164, seeds 1973/1974/1975, 64 steps unless noted. "Paired" is the per-problem difference vs plain GPTQ s64: bootstrap 95% CI and sign test p. If the range in brackets includes 0, or p is large, there is no evidence of a real difference.</p>
@@ -448,7 +473,7 @@
 <tr><td>W8 qkv+proj, fp8 KV</td><td>89.83 (88.0/91.0/90.5)</td><td>66.87 (68.29/67.07/65.24)</td><td>−1.22 [−4.67, 2.24] p=0.86</td><td>21.72 / 17.42</td><td>74.3 / 99.6</td><td>6807</td></tr>
 <tr><td>W8 proj + down 18-33, fp8 KV</td><td>89.67 (87.5/90.5/91.0)</td><td>68.09 (68.9/65.85/69.51)</td><td>0.00 [−2.64, 2.64] p=1.0</td><td>21.44 / 17.13</td><td>77.4 / 100.7</td><td>6427</td></tr>
 <tr><td>W8 trunk, fp8 KV, ctx 1024</td><td>not run</td><td>68.90 (69.51/67.68/69.51)</td><td>+0.81 [−3.05, 4.88] p=0.73</td><td>n/a / 15.63</td><td>n/a / 106.9</td><td>7803</td></tr>
-<tr><td>original bf16, my setup (current scorer)</td><td>not run</td><td>66.67 (65.24/66.46/68.29)</td><td>not paired vs gptq; W4A8 per-group vs bf16: +2.03 [−1.83, 6.1] p=0.71</td><td>n/a</td><td>n/a</td><td>n/a</td></tr>
+<tr><td>original bf16, my setup (current scorer)</td><td>not run</td><td>68.90 (68.9/69.51/68.29)</td><td>not paired vs gptq; W4A8 per-group vs bf16: −0.20 [−3.86, 3.25] p=0.54</td><td>n/a / 15.12</td><td>n/a</td><td>n/a</td></tr>
 <tr><td><b>lab (bf16), 64+ES / 32+ES</b></td><td><b>87.9 / 88.5</b></td><td><b>70.7 / 70.3</b></td><td></td><td></td><td></td><td></td></tr>
 </table></div>
 <p>The plain gptq rows were measured with fp16 activations; the default is now W4A8. On GSM8K, W4A8 per-group vs gptq is −1.17 [−3.33, 0.67], p=0.55.</p>
@@ -488,7 +513,7 @@
 <p class="cap">Every stage is checked against the bf16 reference and its golden tensors. Each reply block runs up to 64 forwards at 128 tokens, CUDA-graphed, then one clean pass writes its K/V into the cache.</p>
 <ul>
 <li><code>tools/convert.py</code>: packs weights into tensor-core fragment order (W4 g128 trunk, W8 head and input projection, normalized fp16 embedding) and precomputes the modulation tables per (steps, step).</li>
-<li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant or int8 activations).</li>
+<li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>, <code>gemm_a4.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant, int8 activations, or SVDQ's int4 activations plus low-rank branch).</li>
 <li><code>src/attn.cu</code>: flash attention with fp16 or fp8 KV. <code>src/ops.cu</code>: adaLN/LN, QK-RMSNorm + RoPE, SwiGLU, residual gates.</li>
 <li><code>src/sampler.cu</code>: Philox noise, SDE backtrack, sparse top-p clean estimate with dense fallback.</li>
 <li><code>src/engine.cu</code>: loading, the forward pass as CUDA graphs, and the generation loop. <code>src/main.cpp</code> builds the <code>flung_engine</code> binary.</li>
@@ -499,7 +524,7 @@
 <section id="run">
 <span class="eyebrow">8 · Try it</span>
 <h2>Build and run</h2>
-<p>I built it on Linux. You need an NVIDIA RTX 40-series GPU (the code targets "sm_89"; I only tested an RTX 4060), NVIDIA's CUDA compiler (nvcc 13.5), cmake, ninja, and Python. Paste the commands into a terminal in the project folder. You don't need the 18 GB original: step 2 downloads the ready-made 4.6 GB file.</p>
+<p>I built it on Linux. You need an NVIDIA RTX 40-series GPU (the code targets "sm_89"; I tested an RTX 4060 and an L4), NVIDIA's CUDA compiler (nvcc 13.5), cmake, ninja, and Python. Paste the commands into a terminal in the project folder. You don't need the 18 GB original: step 2 downloads the ready-made 4.6 GB file.</p>
 <pre><code># 1. build the engine
 cmake -S . -B build -G Ninja &amp;&amp; ninja -C build
 
@@ -515,7 +540,7 @@ python tools/flung "What is the capital of France?"
 python tools/flung "..." --steps 32                      # at most 32 steps: faster
 python tools/flung "..." --kv-fp8                        # longer texts (~9.8k tokens)
 python tools/flung "..." --no-a8                         # 16-bit activations: slower</code></pre>
-<p>Want to convert the original model yourself? The <a href="https://github.com/ElectricGoal/flung_infer_engine#readme">README</a> shows how.</p>
+<p>Want to convert the original model yourself, or use GPTQ v2 or SVDQ? The <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a> shows how, and lists <a href="https://github.com/ElectricGoal/flung_infer_engine#where-the-files-are">where every file is</a>.</p>
 <p class="cap">Tests: GEMM unit test, kernel parity vs an fp32 CPU reference (<code>tests/parity_layers.py</code>), and golden replay (<code>tests/replay_golden.sh natalia_s64</code>).</p>
 </section>
 
@@ -524,8 +549,8 @@ python tools/flung "..." --no-a8                         # 16-bit activations: s
 <span class="eyebrow">9 · Honest edges</span>
 <h2>Limitations and what's not done</h2>
 <ul>
-<li><b>One machine only.</b> Built and measured on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). Nothing else is tested.</li>
-<li><b>The coding score is 2 points under the lab's</b> (68.7 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (66.7), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
+<li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). GPTQ v2, SVDQ and the original model were measured on an NVIDIA L4. Nothing else is tested.</li>
+<li><b>The coding score is 2 points under the lab's</b> (68.7 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
 <li><b>Sometimes it writes broken code</b>, such as <code>range(1 1)</code>. The original model does this too, and I see no sign that 4-bit makes it worse.</li>
 <li><b>It won't copy the original word for word.</b> Tiny rounding differences add up, so left to run on its own it can phrase an answer differently. The 8-bit version stays closer for longer.</li>
 <li><b>Speed varies</b> from question to question, because some blocks settle sooner than others.</li>
@@ -560,16 +585,19 @@ python tools/flung "..." --no-a8                         # 16-bit activations: s
 <div><dt>W4A8</dt><dd>4-bit weights, 8-bit activations (the numbers flowing between layers).</dd></div>
 <div><dt>RTN</dt><dd>Round to nearest: the simplest rounding, each weight on its own.</dd></div>
 <div><dt>GPTQ</dt><dd>A method for choosing the quantized roundings so the layer's output changes as little as possible.</dd></div>
+<div><dt>SVDQ</dt><dd>Rounds weights and activations to 4 bits and adds a small 16-bit correction to each layer.</dd></div>
+<div><dt>Calibration</dt><dd>Running sample prompts through the model to decide how to round its weights. Nothing is trained.</dd></div>
 <div><dt>VRAM</dt><dd>The GPU's own memory. 8 GB on the NVIDIA RTX 4060.</dd></div>
 <div><dt>tok/s</dt><dd>Reply tokens generated per second.</dd></div>
 <div><dt>Seed</dt><dd>Starting value of the random noise. Different seeds give different replies, so I average 3.</dd></div>
 <div><dt>Golden tensors</dt><dd>Recorded numbers from the trusted reference, used as the answer key.</dd></div>
 <div><dt>GSM8K</dt><dd>An exam of school math word problems.</dd></div>
 <div><dt>HumanEval</dt><dd>An exam of 164 small Python tasks. The score is the share solved on the first try ("pass@1").</dd></div>
+<div><dt>MBPP / SVAMP</dt><dd>A second coding exam and a second math exam. I use 200 questions of each.</dd></div>
 </dl>
 </section>
 
 </main>
-<footer><div class="wrap">Source: <a href="https://github.com/ElectricGoal/flung_infer_engine">ElectricGoal/flung_infer_engine</a>. Every number here comes from <code>RESULTS.md</code>, <code>eval/README.md</code>, <code>PLAN.md</code>, <code>SAMPLER_NOTES.md</code> and the golden READMEs in the repo, except the clearly labeled illustrative examples.</div><p class="credit">Background: Bliss by Charles O'Rear, Windows XP wallpaper (C:\Windows\Web\Wallpaper\Bliss.bmp), used under fair use. Source: <a href="https://en.wikipedia.org/wiki/Special:Redirect/page/79608179">https://en.wikipedia.org/wiki/Special:Redirect/page/79608179</a></p></footer>
+<footer><div class="wrap">Source: <a href="https://github.com/ElectricGoal/flung_infer_engine">ElectricGoal/flung_infer_engine</a>. Every number here comes from <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md">RESULTS.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/eval/README.md">eval/README.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/PLAN.md">PLAN.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/SAMPLER_NOTES.md">SAMPLER_NOTES.md</a> and the <a href="https://github.com/ElectricGoal/flung_infer_engine/tree/main/golden">golden READMEs</a> in the repo, except the clearly labeled illustrative examples.</div><p class="credit">Background: Bliss by Charles O'Rear, Windows XP wallpaper (C:\Windows\Web\Wallpaper\Bliss.bmp), used under fair use. Source: <a href="https://en.wikipedia.org/wiki/Special:Redirect/page/79608179">https://en.wikipedia.org/wiki/Special:Redirect/page/79608179</a></p></footer>
 </body>
 </html>

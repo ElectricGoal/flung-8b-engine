@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Engine eval queue. Frozen binary (commit 0a205fd); each batch holds the GPU lock <= 4 min; resumable.
+# Engine eval queue. Frozen binary (commit fa57d86); each batch holds the GPU lock <= 4 min; resumable.
 # Order (coordinator 20:2x): HumanEval-164 s64 for gptq, gptq_ss6, qp_kvfp8, pd_kvfp8; GSM8K s64 on the
 # HumanEval winner, then the other mixed engine; resume gptq GSM8K s64; then gptq s32 and --a8 (GSM8K, HumanEval).
 set -euo pipefail

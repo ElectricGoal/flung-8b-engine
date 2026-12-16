@@ -1,8 +1,8 @@
 # Measured results
 
-All numbers were measured on the owner's laptop: NVIDIA RTX 4060, 8 GB VRAM (sm_89), 16 GB RAM, nvcc 13.5, driver 620.85.02.
+Unless a section says NVIDIA L4, numbers were measured on the owner's laptop: NVIDIA RTX 4060, 8 GB VRAM (sm_89), 16 GB RAM, nvcc 13.5, driver 620.85.02.
 Settings: seed 1973, temperature 0.3, top-p 0.9, stable-stop 4.
-Defaults unless stated: engine `out/flung8b.eng` (W4 g128 GPTQ trunk, W8 head and input projection), fp16 KV, `--ctx 4096`, and fp16-accumulate GEMMs.
+Defaults unless stated: engine `out/flung8b.eng` (W4 g128 GPTQ v1 trunk, W8 head and input projection), fp16 KV, `--ctx 4096`, and fp16-accumulate GEMMs.
 The engine default is now W4A8 (int8 activations, see "Task eval" below). Sections measured before that
 change used fp16 activations: there "default" means what is now `--no-a8`, and `--a8` means the per-token W4A8 of that time, since replaced by the per-group version below.
 The GPU was shared with the reference jobs, and runs were serialized with `flock /tmp/flung-gpu.lock`.
@@ -81,8 +81,95 @@ current scorer.
 
 - Paired, new minus previous: HumanEval -1.02 pt, 95% CI [-3.46, 1.22], p = 0.50; GSM8K -0.33 [-2.33, 1.5], p = 1.0.
   No measurable change in quality.
-- HumanEval, new minus original bf16: +2.03 pt [-1.83, 6.1], p = 0.71.
+- HumanEval, new minus original bf16: -0.20 pt [-3.86, 3.25], p = 0.54.
 - Replies: `eval/results/engine_fix_g128_{gsm8k,humaneval}_s64.jsonl`.
+
+## Weight versions: GPTQ v1 (default), GPTQ v2 and SVDQ
+Three sets of 4-bit trunk weights for the same model. All three are on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine);
+the [README](README.md#weight-versions) has the download and convert commands. The head and input projection are the same W8.
+
+| | GPTQ v1 (default) | GPTQ v2 | SVDQ |
+|---|---|---|---|
+| folder on Hugging Face | `gptq/` | `gptq_v2/` | `svdq/` |
+| weights | 4-bit, groups of 128 | 4-bit, groups of 128 | 4-bit, groups of 64, plus a rank-128 fp16 branch |
+| activations | int8, groups of 128 | int8, groups of 128 | int4, groups of 64 |
+| calibration prompts | 6, written by hand: 2 chat, 2 code, 2 math | 256: 128 general, 64 math, 64 code | same 256 as v2 |
+| GSM8K questions among them | 2, from the training set | none | none |
+| rounding fitted to | the layer inputs in bf16 | the inputs after int8 rounding | the inputs after int4 rounding |
+| damping | 0.01 | 0.001 | 0.001 |
+| layer error on 16 held-out prompts, v1 = 1 | 1 | 0.72 | 1.00 |
+
+**What differs between the two GPTQ versions:** only the calibration. The file format, size, speed and memory are the same.
+v2 uses more prompts, none from GSM8K, MBPP, HumanEval or SVAMP, and fits the rounding to the int8 inputs the engine really
+uses. That makes v2 the cleaner comparison, but its scores are not measurably better (below), so v1 stays the default.
+
+The 256 prompts are in `golden/quant/refit/calib_mixed_prompts.jsonl` (240 fitted, 16 held out). They are a fixed random pick from
+[Dolly 15k](https://huggingface.co/datasets/databricks/databricks-dolly-15k),
+[MATH](https://huggingface.co/datasets/EleutherAI/hendrycks_math) (training set) and
+[CodeAlpaca 20k](https://huggingface.co/datasets/sahil2801/CodeAlpaca-20k).
+
+### Scores
+NVIDIA L4 (24 GB, sm_89, Google Colab), CUDA 13.0, 64 steps, 3 seeds. HumanEval has 164 problems, the others 200. MBPP and
+SVAMP were added here as a second code and a second math test. On HumanEval and GSM8K, v1 gives the same replies on the L4 as
+on the laptop (1092 of 1092).
+
+| | HumanEval | GSM8K | MBPP | SVAMP |
+|---|---|---|---|---|
+| GPTQ v1 (default) | 68.70 (67.68/67.68/70.73) | 88.33 (88.0/88.5/88.5) | 68.33 (68.5/68.0/68.5) | 86.00 (86.5/85.5/86.0) |
+| GPTQ v2 | 65.85 (65.24/66.46/65.85) | 89.33 (88.0/91.0/89.0) | 67.00 (68.0/67.5/65.5) | 86.17 (87.5/85.5/85.5) |
+| SVDQ | 65.24 (65.85/64.63/65.24) | 89.50 (90.0/88.0/90.5) | 67.17 (65.0/67.5/69.0) | 88.83 (90.5/87.5/88.5) |
+
+Paired per problem, minus v1, in points with 95% CI and sign test p:
+
+| | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems |
+|---|---|---|---|---|---|
+| GPTQ v2 | -2.85 [-6.71, 1.02] p=0.28 | +1.00 [-1.5, 3.5] p=0.21 | -1.33 [-5.0, 2.33] p=0.74 | +0.17 [-1.33, 1.83] p=0.77 | -0.65 [-2.18, 0.83] p=0.69 |
+| SVDQ | -3.46 [-7.93, 0.81] p=0.30 | +1.17 [-1.33, 3.67] p=0.21 | -1.17 [-4.83, 2.5] p=0.54 | +2.83 [0.17, 5.83] p=0.54 | 0.00 [-1.66, 1.66] p=1.0 |
+
+- No version is measurably better or worse than v1 overall. SVDQ on SVAMP is the only range without 0, and one such result
+  among this many comparisons can be luck.
+- A lower layer error did not give higher scores.
+
+### Speed and memory
+MBPP and SVAMP, run on the same L4. v1's HumanEval and GSM8K runs were on another L4, so they are left out.
+
+| | ms/forward MBPP / SVAMP | tok/s MBPP / SVAMP | fwd/blk MBPP / SVAMP | VRAM at ctx 4096 | engine file |
+|---|---|---|---|---|---|
+| GPTQ v1 | 30.1 / 30.1 | 127.7 / 129.3 | 20.01 / 21.49 | 7038 MB | 4.61 GB |
+| GPTQ v2 | 29.8 / 30.1 | 126.5 / 131.5 | 18.99 / 21.59 | 7038 MB | 4.61 GB |
+| SVDQ | 36.6 / 37.5 | 80.4 / 104.5 | 18.14 / 22.54 | 7724 MB | 5.28 GB |
+
+- SVDQ is slower because reading the 4-bit weights is what takes the time, so int4 activations save little, while the fp16
+  branch adds work.
+- v2 and SVDQ were not run on the RTX 4060. By the L4 number, SVDQ needs about 0.7 GB more than v1, so on an 8 GB card plan on
+  `--kv-fp8` or a smaller `--ctx`.
+
+### Other calibration data I tried
+Same two methods, other prompts. Not recommended, listed so the choice above is visible.
+
+| | calibration prompts | HumanEval | GSM8K | weights |
+|---|---|---|---|---|
+| GPTQ refit | v1's six + GSM8K and MBPP training questions | 68.70 | 90.17 | [earlier `gptq_v2/`](https://huggingface.co/ElectricGoal/flung-8b-engine/tree/ad683b93400f77567f9a508986527a0aaae316ac/gptq_v2) |
+| GPTQ refit | general + code, no math | 64.63 | 89.00 | not published |
+| SVDQ | v1's six + GSM8K and MBPP training questions | 65.45 | 88.00 | not published |
+
+The first one looks best on GSM8K, but it was calibrated on GSM8K training questions, so that gain may come from matching the test's
+style. That is why it was replaced.
+
+### Files and how to repeat it
+- Replies: `eval/results/engine_l4_<version>_<task>_s64.jsonl`, with `<version>` one of `gptq`, `gptq_v2`, `svdq`, `gptq_bench`,
+  `gptq_general`, `svdq_bench` (the last three are the other calibration data). Table: `python eval/compare.py --task mbpp l4_gptq l4_gptq_v2 l4_svdq`.
+- Layer errors: `golden/quant/refit/layer_error_<version>.jsonl`.
+- Make the weights (a GPU with about 20 GB of VRAM and about 110 GB of disk):
+
+```sh
+python ref/svdq_run.py collect  --model models/flung-8b --data out/calib --source mixed --prompts 256 --rows-per-pass 5
+python ref/svdq_run.py quantize --model models/flung-8b --data out/calib --abits 8 --rank 0   --out out/gptq_v2   # GPTQ v2
+python ref/svdq_run.py quantize --model models/flung-8b --data out/calib --abits 4 --rank 128 --out out/svdq      # SVDQ
+```
+
+  Both outputs load with `tools/convert.py --svdq <dir>`. The published `gptq_v2/` holds the same numbers under the key names of
+  `gptq/`, so it loads with `--gptq`.
 
 ## Task eval: per-token W4A8 vs fp16 activations (earlier build)
 The eval, binary d875be46, 64 steps, 3 seeds; HumanEval 164 and GSM8K 200 problems per seed, GPTQ engine.
@@ -94,27 +181,28 @@ The eval, binary d875be46, 64 steps, 3 seeds; HumanEval 164 and GSM8K 200 proble
 
 Quality is within noise either way (+1.4 HumanEval, -0.8 GSM8K); throughput is ~1.4x. So W4A8 is the default.
 
-### HumanEval: engine vs the original bf16 model
-The engine here is the earlier per-token W4A8 build; the current one is compared in the section above.
-HumanEval-164, seeds 1973/1974/1975, 64 steps, stable-stop 4, same prompts. The bf16 model ran through
-`ref/stream_model.py` on a rented RTX 5060 Ti (16 GB). Both sets of replies were scored again with the current scorer.
+## HumanEval: engine vs the original bf16 model
+HumanEval-164, seeds 1973/1974/1975, 64 steps, stable-stop 4, same prompts and scorer. The bf16 model ran with its official,
+unmodified code on an NVIDIA L4 (`eval/bf16_humaneval.py`).
 
 | | seed 1973 | seed 1974 | seed 1975 | mean |
 |---|---|---|---|---|
-| original bf16 | 65.24 | 66.46 | 68.29 | 66.67 |
-| engine (W4A8) | 68.90 | 69.51 | 70.73 | 69.72 |
+| original bf16 | 68.90 | 69.51 | 68.29 | 68.90 |
+| engine, per-group W4A8 (default) | 67.68 | 67.68 | 70.73 | 68.70 |
+| engine, per-token W4A8 (earlier build) | 68.90 | 69.51 | 70.73 | 69.72 |
 
-- The engine shows 69.72 here and 69.51 above because the current scorer handles a stray code fence (one more pass).
-- Over 492 samples: both right 313, only the engine right 30, only bf16 right 15, both wrong 134.
-- Engine minus bf16: +3.05 pt, 95% CI [-0.61, 6.91], sign test p = 0.44 (16 problems better, 11 worse). So there is
-  no measurable loss from W4A8, and no proof that the engine is better.
-- Garbled code among the failures, judged by reading them: 12 of 164 for bf16 (for example `if5 % 2`), 6 of 149 for
-  the engine (for example `range(1 1)`) plus 3 unclear ones. The original model garbles code too, and there is no
-  sign that W4A8 adds more. These are small counts and a judgement call.
-- 3 correct bf16 answers (HumanEval/41, all seeds) failed only because the closing code fence was missing. Counting
-  them would give bf16 about 67.3.
-- bf16 is 4 pt under the lab's 70.7 in this setup, so quantization does not explain the gap to the lab number.
-- Replies: `eval/results/ref_bf16_humaneval_s64.jsonl` and `eval/results/engine_gptq_a8_humaneval_s64.jsonl`.
+- Default engine minus bf16: -0.20 pt, 95% CI [-3.86, 3.25], sign test p = 0.54 (10 problems better, 14 worse).
+  Earlier build minus bf16: +0.81 [-2.24, 3.86], p = 1.0. So there is no measurable loss from W4A8.
+- Over 492 samples (default engine): both right 316, only the engine right 22, only bf16 right 23, both wrong 131.
+- Replies that are not valid Python: 8 of 492 for bf16, 5 of 492 for the default engine. The original model garbles code
+  too, and there is no sign that W4A8 adds more.
+- bf16 is 1.8 pt under the lab's 70.7 in this setup, so quantization does not explain the gap to the lab number.
+- The earlier build shows 69.72 here and 69.51 above because the current scorer handles a stray code fence (one more pass).
+- This run replaces an earlier one that scored 66.67 (65.24 / 66.46 / 68.29). That one streamed the model block by block
+  (`ref/stream_model.py`) on a rented RTX 5060 Ti. The two runs differ by 2.24 pt [-0.41, 5.08], p = 0.50, which is
+  within noise: expect a 3-seed mean to move by about 2 pt.
+- Replies: `eval/results/ref_bf16_l4_humaneval_s64.jsonl` (this run), `eval/results/ref_bf16_humaneval_s64.jsonl` (the
+  earlier one), `eval/results/engine_fix_g128_humaneval_s64.jsonl` and `eval/results/engine_gptq_a8_humaneval_s64.jsonl`.
 
 ## W4A8, per-group activations (current default)
 All four trunk linears run int8 activations on int8 tensor cores (`mma.m16n8k32.s8.u8`), one scale per token and group
@@ -236,10 +324,11 @@ of unrelated filler (GSM8K test questions), then asked for. "Multi" hides four s
   thousand tokens are really used. The model card does not state the training context length.
 
 ## Mixed-precision engine (`out/flung8b_mix05.eng`)
+The three mixed engines (mix05, qp, pd) gained nothing, so their files are not published. Each can be rebuilt with the command in its section.
 
 ### Recipe
-- Generator: the `ref/make_recipe.py` (sha256 70c54ca8...05d4d8), run on CPU with `--quant out/recipes --budgets 0.5,1.0`.
-- Inputs, symlinked into `out/recipes/` so that `golden/quant/` is not written:
+- Generator: `ref/make_recipe.py`, run on CPU with `--quant out/recipes --budgets 0.5,1.0`.
+- Inputs, copied into `out/recipes/` so that `golden/quant/` is not written:
   - `golden/quant/layers.jsonl` (sha256 92cded62...b6ce)
   - `golden/quant/matrix_error_proxy.json` (sha256 79d5c4d4...a692)
 - `layers.jsonl` holds block results only for blocks 0-8, and only blocks 3, 4, 6 and 8 have positive gain.
@@ -247,7 +336,7 @@ of unrelated filler (GSM8K test questions), then asked for. "Multi" hides four s
 - `out/flung8b_mix10.eng` is a symlink to mix05.
 
 ### Build
-`tools/convert.py ... --gptq golden/quant/gptq --recipe out/recipes/mixed_recipe_0.5gb.json`, CPU only.
+`python tools/convert.py models/flung-8b out/flung8b_mix05.eng --gptq golden/quant/gptq --recipe out/recipes/mixed_recipe_0.5gb.json`, CPU only.
 - File size 4.92 GB.
 - W8 blocks: relerr 0.006, against ~0.15 for the W4 blocks.
 - Converter peak RSS 6.96 GB, with plain reads, sampled every 5 s.
@@ -285,15 +374,16 @@ Graphed ms/forward, seed 1973, prompts gsm8k0 / humaneval0 / chat0 / natalia:
 - This is roughly the GPTQ default (54-65 ms); the W8 GEMMs are slower per byte than W4.
 
 ## Binary used for the eval rows
-- Since 20:02 on 2026-12-08, the laptop's `build/flung_engine` is built from commit 0a205fd.
+The binaries themselves are not published; build the commit named here to get the same code.
+- Since 20:02 on 2026-12-08, the laptop's `build/flung_engine` is built from commit fa57d86.
   Its sha256 is d875be46e18491342f762ef9698de14841ac12d2110eb618391141d0ff86a08d.
-- 0a205fd adds per-row fp8 KV exponents.
-- The previous build was from d2dc914; source-wise it is the same as 8c36906.
+- fa57d86 adds per-row fp8 KV exponents.
+- The previous build was from 120b6c7; source-wise it is the same as 4b62ce3.
 - The fp16 KV path is bit-identical across that change: `out/flung8b_gptq.eng`, gsm8k0, s64, seed 1973.
-  - Output ids are identical (128/128, 14 forwards per block) in 5 runs: 2 with the 8c36906 build, 3 with 0a205fd.
-  - In the A/B repeat, 0a205fd takes 52.4-55.5 ms/forward and 8c36906 takes 54.3-55.5.
+  - Output ids are identical (128/128, 14 forwards per block) in 5 runs: 2 with the 4b62ce3 build, 3 with fa57d86.
+  - In the A/B repeat, fa57d86 takes 52.4-55.5 ms/forward and 4b62ce3 takes 54.3-55.5.
 
-## Per-row fp8 KV scales (commit 0a205fd)
+## Per-row fp8 KV scales (commit fa57d86)
 - Each (layer, head, token) row of K and of V is stored as e4m3 codes plus an int8 exponent e.
 - e is chosen so the row's absmax times 2^-e lands in (224, 448]; it is clamped to [-24, 7].
 - Attention multiplies by 2^e while widening the codes to fp16.
@@ -302,7 +392,8 @@ Graphed ms/forward, seed 1973, prompts gsm8k0 / humaneval0 / chat0 / natalia:
 - `FLUNG_KV_UNSCALED=1` writes e = 0 (the old unscaled e4m3) for A/B.
 
 ## qkv+proj W8 engine (`out/flung8b_qp.eng`, `recipes/qp.json`)
-- Built from GPTQ W4 with qkv and proj in W8 in every block (68 matrices); 5.49 GB, weights 5439 MB in VRAM.
+- Build: `python tools/convert.py models/flung-8b out/flung8b_qp.eng --gptq golden/quant/gptq --recipe recipes/qp.json`
+- GPTQ W4 with qkv and proj in W8 in every block (68 matrices); 5.49 GB, weights 5439 MB in VRAM.
 - Converter relerr: 0.006 on the W8 matrices.
 
 ### VRAM after load, fp8 KV
@@ -334,6 +425,7 @@ Natalia teacher-forced argmax agreement:
 - The code word in a 3791-token prompt is recalled at ctx 4096 with fp8 KV, with a peak of 6807 MB.
 
 ## proj W8 + late down W8 engine (`out/flung8b_pd.eng`, `recipes/pd.json`)
+- Build: `python tools/convert.py models/flung-8b out/flung8b_pd.eng --gptq golden/quant/gptq --recipe recipes/pd.json`
 - proj is W8 in every block, and mlp.2 is W8 in blocks 18-33 (50 matrices).
 - The file is 5.11 GB, and the weights take 5059 MB in VRAM.
 
@@ -372,6 +464,6 @@ Natalia teacher-forced argmax agreement:
 
 ## Known gaps
 - W4 quality: free-run trajectories diverge from bf16 earlier than the W8 control does.
-- FP8 KV scales (per-row, 0a205fd) show no measurable parity effect vs unscaled on natalia in any engine tested.
+- FP8 KV scales (per-row, fa57d86) show no measurable parity effect vs unscaled on natalia in any engine tested.
 - Per-token W4A8 (the earlier default) cost ~0.1-0.8 pt of teacher-forced agreement on one golden prompt; per-group W4A8 costs 0.07-0.17 pt on the same prompt. The task evals show no measurable quality loss for either.
 - Converter peak RSS: 7445 MB with plain reads (default GPTQ conversion, re-measured). The earlier mmap version peaked at 11 GB.
