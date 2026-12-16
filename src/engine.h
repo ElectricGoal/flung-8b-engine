@@ -61,7 +61,7 @@ class Engine {
   // activations / state
   half *xin_, *act_, *u_, *q_, *o_;
   uint8_t *kc_, *vc_;  // [L][NH][cap][64] fp16 or e4m3
-  bool kv_fp8_ = false, a8_ = false, kv_unscaled_ = false;
+  bool kv_fp8_ = false, a8_ = false, kv_unscaled_ = false, head_a8_ = false;
   int8_t* qa_ = nullptr;  // W4A8 scratch: int8 activations, row scales, group sums
   float* sa_ = nullptr;
   int* ag_ = nullptr;
@@ -73,6 +73,7 @@ class Engine {
   float2* stats_ = nullptr;  // [128] LN statistics of h, only for W4A4
   float *h_, *c_, *logits_, *x_, *x0_, *z_, *kw_;
   int *kidx_, *kcnt_, *argmax_, *ids_dev_;
+  unsigned long long* ckey_;
   int *ids_host_ = nullptr, *cnt_host_ = nullptr;
   float2* rope_;
   FwdParams* params_;

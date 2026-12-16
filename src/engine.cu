@@ -123,6 +123,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   head_ = lin("output_head.proj");
   head_.acc16 = acc16 && getenv("FLUNG_HEAD_ACC32") == nullptr;
   head_bias_ = static_cast<const float*>(ptr("output_head.bias"));
+  head_a8_ = a8_ && head_.acc16 && head_.bits == 8 && !head_.abits;  // --no-a8, --acc32: the fp16 head
   mod_ = static_cast<const half*>(ptr("mod." + tab));
   mod_clean_ = static_cast<const half*>(ptr("mod.clean"));
   for (int l = 0; l < L_; l++) {
@@ -169,6 +170,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   kidx_ = dalloc<int>(static_cast<size_t>(BLK) * kcap_);
   kw_ = dalloc<float>(static_cast<size_t>(BLK) * kcap_);
   kcnt_ = dalloc<int>(BLK);
+  ckey_ = dalloc<unsigned long long>(static_cast<size_t>(BLK) * (V_ / VCHUNK));
   argmax_ = dalloc<int>(BLK);
   ids_dev_ = dalloc<int>(BLK);
   params_ = dalloc<FwdParams>(1);
@@ -199,7 +201,7 @@ Engine::~Engine() {
   for (auto g : graph_)
     if (g) cudaGraphExecDestroy(g);
   for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, a4_.a, a4_.sa, a4_.sm, a4_.t, stats_, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
-                                              kw_, kcnt_, argmax_, ids_dev_, rope_, params_})
+                                              kw_, kcnt_, ckey_, argmax_, ids_dev_, rope_, params_})
     cudaFree(p);
   cudaFreeHost(ids_host_);
   cudaFreeHost(cnt_host_);
@@ -295,7 +297,13 @@ void Engine::forward(bool head, FILE* dump) {
   if (head) {
     final_ln(h_, act_, st_);
     mark("final_ln");
-    gemm(act_, head_, logits_, 1, st_);
+    if (head_a8_) {
+      quant_act(act_, D, qa_, sa_, ag_, st_);
+      head_a8(qa_, sa_, ag_, head_, head_bias_, logits_, ckey_, st_);
+    } else {
+      gemm(act_, head_, logits_, 1, st_);
+      chunk_max(logits_, head_bias_, V_, ckey_, st_);
+    }
     mark("gemm_head");
     dump_h(logits_, static_cast<size_t>(BLK) * V_);
   }
@@ -427,7 +435,7 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
       CK(cudaEventCreate(&e1));
       CK(cudaEventRecord(e0, st_));
     }
-    clean_estimate(logits_, head_bias_, V_, cfg.temperature, cfg.top_p, argmax_, kidx_, kw_, kcnt_, kcap_, embed_, x0_, st_);
+    clean_estimate(logits_, head_bias_, V_, cfg.temperature, cfg.top_p, argmax_, kidx_, kw_, kcnt_, kcap_, embed_, x0_, ckey_, st_);
     if (profile) {
       float ms = 0;
       CK(cudaEventRecord(e1, st_));
