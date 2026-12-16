@@ -202,7 +202,7 @@ void launch(const half* A, const QLinear& W, float* C, int splits, cudaStream_t 
 }  // namespace
 
 void gemm(const half* A, const QLinear& W, float* C, int splits, cudaStream_t st) {
-  if (W.N % BN || W.K % GROUP) {
+  if (W.N % BN || W.K % (W.bits == 16 ? BK : GROUP)) {
     fprintf(stderr, "gemm: unsupported shape N=%d K=%d\n", W.N, W.K);
     exit(1);
   }

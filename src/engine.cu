@@ -91,12 +91,20 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
     if (it == dev_off.end()) throw std::runtime_error("missing tensor " + n);
     return static_cast<uint8_t*>(wbuf_) + it->second;
   };
+  int max_rank = 0;
+  bool has_svdq = false;
   auto lin = [&](const std::string& n) {
     const Json& m = h["linears"][n];
     QLinear q;
     q.N = static_cast<int>(m["N"].i()), q.K = static_cast<int>(m["K"].i()), q.bits = static_cast<int>(m["bits"].i());
     q.w = static_cast<const uint8_t*>(ptr(n + ".qweight"));
     if (q.bits < 16) q.s = static_cast<const half*>(ptr(n + ".scale")), q.m = static_cast<const half*>(ptr(n + ".min"));
+    if (m.has("abits")) {
+      q.abits = static_cast<int>(m["abits"].i()), q.rank = static_cast<int>(m["rank"].i());
+      if (q.abits == 4) q.inv_smooth = static_cast<const float*>(ptr(n + ".inv_smooth"));
+      if (q.rank) q.down = static_cast<const uint8_t*>(ptr(n + ".down")), q.up = static_cast<const uint8_t*>(ptr(n + ".up"));
+      max_rank = std::max(max_rank, q.rank), has_svdq = true;
+    }
     return q;
   };
   embed_ = static_cast<const half*>(ptr("embed"));
@@ -133,7 +141,14 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   kc_ = dalloc<uint8_t>(kv_bytes);
   vc_ = dalloc<uint8_t>(kv_bytes);
   h_ = dalloc<float>(BLK * D);
-  const size_t csz = std::max({SPLIT_QKV * 3 * D, SPLIT_PROJ * D, SPLIT_MLP0 * 2 * FF, SPLIT_MLP2 * D, SPLIT_SCP * D});
+  if (has_svdq) {
+    const int np = (max_rank + BLK - 1) / BLK * BLK;
+    a4_ = {dalloc<uint8_t>(BLK * FF / 2), dalloc<float>(BLK * (FF / 64)), dalloc<float>(BLK * (FF / 64)),
+           dalloc<float>(LR_SPLITS * BLK * np), dalloc<half>(BLK * max_rank)};
+  }
+  const int lr = max_rank > 0;  // the low-rank branch writes one more split
+  const size_t csz = std::max({(SPLIT_QKV + lr) * 3 * D, (SPLIT_PROJ + lr) * D, (SPLIT_MLP0 + lr) * 2 * FF,
+                               (SPLIT_MLP2 + lr) * D, SPLIT_SCP * D});
   c_ = dalloc<float>(BLK * csz);
   logits_ = dalloc<float>(static_cast<size_t>(BLK) * V_);
   x_ = dalloc<float>(BLK * D);
@@ -172,7 +187,7 @@ Engine::~Engine() {
   }
   for (auto g : graph_)
     if (g) cudaGraphExecDestroy(g);
-  for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
+  for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, a4_.a, a4_.sa, a4_.sm, a4_.t, a4_.th, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
                                               kw_, kcnt_, argmax_, ids_dev_, rope_, params_})
     cudaFree(p);
   cudaFreeHost(ids_host_);
@@ -210,7 +225,8 @@ void Engine::forward(bool head, FILE* dump) {
   for (int l = 0; l < L_; l++) {
     uint8_t* kc = kc_ + l * lstride;
     uint8_t* vc = vc_ + l * lstride;
-    if (use_a8(qkv_[l], 0)) {
+    int ns = SPLIT_QKV;  // splits written by the last linear
+    if (fused_a8(qkv_[l], 0)) {
       ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 0, st_);
       mark("ln_mod");
       gemm_a8(qa_, sa_, ag_, qkv_[l], c_, SPLIT_QKV, st_);
@@ -218,18 +234,19 @@ void Engine::forward(bool head, FILE* dump) {
     } else {
       ln_mod(h_, act_, params_, l, 0, st_);
       mark("ln_mod");
-      lin(act_, qkv_[l], SPLIT_QKV, 0);
+      ns = lin(act_, qkv_[l], SPLIT_QKV, 0);
       mark("gemm_qkv");
     }
-    qkv_post(c_, SPLIT_QKV, qn_[l], kn_[l], rope_, q_, kc, vc, cap_, kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0, params_, st_);
+    qkv_post(c_, ns, qn_[l], kn_[l], rope_, q_, kc, vc, cap_, kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0, params_, st_);
     mark("qknorm_rope");
     attention(q_, kc, vc, o_, cap_, kv_fp8_, params_, st_);
     mark("attention");
-    lin(o_, proj_[l], SPLIT_PROJ, 1);
+    ns = lin(o_, proj_[l], SPLIT_PROJ, 1);
     mark("gemm_proj");
-    residual(h_, c_, SPLIT_PROJ, params_, l, 0, nullptr, st_);
+    residual(h_, c_, ns, params_, l, 0, nullptr, st_);
     mark("residual");
-    if (use_a8(mlp0_[l], 2)) {
+    ns = SPLIT_MLP0;
+    if (fused_a8(mlp0_[l], 2)) {
       ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 1, st_);
       mark("ln_mod");
       gemm_a8(qa_, sa_, ag_, mlp0_[l], c_, SPLIT_MLP0, st_);
@@ -237,21 +254,22 @@ void Engine::forward(bool head, FILE* dump) {
     } else {
       ln_mod(h_, act_, params_, l, 1, st_);
       mark("ln_mod");
-      lin(act_, mlp0_[l], SPLIT_MLP0, 2);
+      ns = lin(act_, mlp0_[l], SPLIT_MLP0, 2);
       mark("gemm_mlp0");
     }
-    if (use_a8(mlp2_[l], 3)) {
-      swiglu_quant(c_, SPLIT_MLP0, qa_, sa_, ag_, st_);
+    if (fused_a8(mlp2_[l], 3)) {
+      swiglu_quant(c_, ns, qa_, sa_, ag_, st_);
       mark("swiglu");
-      gemm_a8(qa_, sa_, ag_, mlp2_[l], c_, SPLIT_MLP2, st_);
+      ns = SPLIT_MLP2;
+      gemm_a8(qa_, sa_, ag_, mlp2_[l], c_, ns, st_);
       mark("gemm_mlp2");
     } else {
-      swiglu(c_, SPLIT_MLP0, u_, st_);
+      swiglu(c_, ns, u_, st_);
       mark("swiglu");
-      lin(u_, mlp2_[l], SPLIT_MLP2, 3);
+      ns = lin(u_, mlp2_[l], SPLIT_MLP2, 3);
       mark("gemm_mlp2");
     }
-    residual(h_, c_, SPLIT_MLP2, params_, l, 1, nullptr, st_);
+    residual(h_, c_, ns, params_, l, 1, nullptr, st_);
     mark("residual");
     dump_h(h_, BLK * D);
   }
@@ -264,11 +282,17 @@ void Engine::forward(bool head, FILE* dump) {
   }
 }
 
-// Trunk linear into c_: fp16-dequant GEMM, or W4A8 (per-group int8 activations) when a8_.
-void Engine::lin(const half* A, const QLinear& W, int splits, int op) {
-  if (!use_a8(W, op)) return gemm(A, W, c_, splits, st_);
-  quant_act(A, W.K, qa_, sa_, ag_, st_);
-  gemm_a8(qa_, sa_, ag_, W, c_, splits, st_);
+// Trunk linear into c_: W4A4 + low rank if the file has it, else W4A8 (per-group int8 activations) when a8_, else the
+// fp16-dequant GEMM, plus the low-rank branch if there is one. Returns the number of splits written.
+int Engine::lin(const half* A, const QLinear& W, int splits, int op) {
+  if (W.abits == 4) return gemm_a4(A, W, a4_, c_, splits, st_);
+  if (use_a8(W, op)) {
+    quant_act(A, W.K, qa_, sa_, ag_, st_);
+    gemm_a8(qa_, sa_, ag_, W, c_, splits, st_);
+  } else {
+    gemm(A, W, c_, splits, st_);
+  }
+  return low_rank(A, W, a4_, c_, splits, st_);
 }
 
 void Engine::run_graph(bool head) {

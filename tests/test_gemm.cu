@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
     quant_act((const half*)da, k, qa, sa, ag, 0);
     gemm_a8(qa, sa, ag, L, dc, splits, 0);
   };
-  run();
+  for (int i = 0; i < 2000; i++) run();  // warm up until the GPU clock is at its load level
   CK(cudaDeviceSynchronize());
   cudaEvent_t e0, e1; cudaEventCreate(&e0); cudaEventCreate(&e1);
   cudaEventRecord(e0); for (int i = 0; i < 20; i++) run(); cudaEventRecord(e1);
