@@ -58,8 +58,8 @@ def main() -> int:
     print(tok.decode(reply, skip_special_tokens=True).strip())
     print(f"\n[{r['n_tokens']} tok | {r['tok_s']:.1f} tok/s | {r['nfe_per_block']:.1f} fwd/block | "
           f"{r['ms_per_forward']:.1f} ms/fwd | prefill {r['prompt_tokens']} tok {r['prefill_ms']:.0f} ms | "
-          f"peak VRAM {r['peak_vram_mb']:.0f} MB | steps {r['steps']} seed {r['seed']} | "
-          f"{'W4A8' if r.get('a8') else 'W4A16 (--no-a8)'}]", file=sys.stderr)
+          f"peak VRAM {r['peak_vram_mb']:.0f} MB | steps {r['steps']} seed {r['seed']}"
+          f"{'' if r.get('a8') else ' | --no-a8'}]", file=sys.stderr)
     if args.raw:
         print(p.stdout.strip(), file=sys.stderr)
     return 0

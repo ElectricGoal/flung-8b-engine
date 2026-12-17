@@ -45,13 +45,13 @@ forwards / reply blocks (not counting clean passes), as `generation_flung.genera
 Peak VRAM is measured by the harness from `nvidia-smi` for the engine's PID.
 
 ## Engine results (GPTQ v1, GPTQ v2 and SVDQ)
-Four tasks, 64 steps, 8 seeds (1973-1980). Scores, paired comparisons and speed are in [RESULTS.md](../RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
+Four tasks, 64 steps, 8 seeds (1973-1980). Scores, paired comparisons and speed are in [RESULTS.md](../RESULTS.md#weight-versions).
 
 | weights | tag, seeds 1973-1975 | tag, seeds 1976-1980 | HumanEval | GSM8K | MBPP | SVAMP |
 |---|---|---|---|---|---|---|
-| GPTQ v1 (default) | `fast_gptq` (RTX 4060) | `l4_head_new` (L4) | 69.21 | 89.19 | 67.69 | 85.38 |
+| GPTQ v1 | `fast_gptq` (RTX 4060) | `l4_head_new` (L4) | 69.21 | 89.19 | 67.69 | 85.38 |
 | GPTQ v2 | `l4_fast_gptq_v2` (L4) | `l4_5s_gptq_v2_new` (L4) | 66.46 | 88.88 | 66.88 | 85.81 |
-| SVDQ | `fast_svdq` (RTX 4060) | `l4_5s_svdq_new` (L4) | 65.40 | 88.62 | 66.56 | 87.75 |
+| SVDQ (default) | `fast_svdq` (RTX 4060) | `l4_5s_svdq_new` (L4) | 65.40 | 88.62 | 66.56 | 87.75 |
 | original bf16 (official code, L4, 3 seeds) | `ref_bf16_l4` | | 68.90 | not run | not run | not run |
 | lab bar 64+ES | | | 70.7 | 87.9 | | |
 

@@ -2,15 +2,18 @@
 
 Unless a section says NVIDIA L4, numbers were measured on the owner's laptop: NVIDIA RTX 4060, 8 GB VRAM (sm_89), 16 GB RAM, nvcc 13.5, driver 620.85.02.
 Settings: temperature 0.3, top-p 0.9, stable-stop 4; seed 1973 where no seeds are given.
-Defaults unless stated: engine file `out/flung8b.eng` (W4 g128 GPTQ v1 trunk, W8 head and input projection), int8 activations (W4A8), fp16 KV,
-`--ctx 4096`, and fp16-accumulate GEMMs.
+Defaults unless stated: fp16 KV, `--ctx 4096`, and fp16-accumulate GEMMs. The default weights are SVDQ since 2026-12-17; before that they
+were GPTQ v1, and sections that measured GPTQ say so.
 Speeds and task scores are for the current engine (2026-12-17). Those of earlier builds were removed; they are in the git history (46b5a20).
 The GPU was shared with the reference jobs, and runs were serialized with `flock /tmp/flung-gpu.lock`.
 
 ## Converter (step 1)
-- The engine file is 4.61 GB. The lossless parts check exact: schedule, modulation tables (to fp16), and embed (`tools/check_convert.py`).
+- The engine file is 5.28 GB with SVDQ and 4.61 GB with GPTQ. The lossless parts check exact: schedule, modulation tables (to fp16), and embed (`tools/check_convert.py`).
 - Block 0 through the precomputed table matches the reference to rel 3e-4.
-- Peak RAM (RSS, `ru_maxrss`) of the default GPTQ conversion: 7445 MB, CPU only. It took 52 s with the model files already in the page cache. The rebuilt file matched the published one byte for byte (sha256 `3c33ad8b...492f`).
+- Peak RAM (RSS, `ru_maxrss`) of the GPTQ v1 conversion: 7445 MB, CPU only. It took 52 s with the model files already in the page cache. The rebuilt file matched the published one byte for byte (sha256 `3c33ad8b...492f`).
+- SVDQ conversion from the published `svdq/` weights: peak 7174 MB, 35 s. Against the published `flung8b_svdq.eng`, 894 tensors, all quantized weights
+  included, are identical. The embedding and the modulation tables differ in the last fp16 digit of about 0.1% of their values, because the published
+  file was converted on another machine. That is enough for a reply to take another path.
 - RTN W4 weight relative error is 0.10-0.12.
 
 ## Kernel parity (same quantized weights, fp32 CPU reference)
@@ -23,7 +26,7 @@ Golden free run: 44 forwards per block.
 |---|---|---|
 | W4 RTN | 97.8% (s64), 96.5% (s32) | 18-20 |
 | W4 GPTQ, fp16 activations (`--no-a8`) | 98.6% (s64), 97.6% (s32) | 39 |
-| W4A8 GPTQ, per-group (default) | 98.54% (s64), 97.49% (s32) | 31 (s64) |
+| W4A8 GPTQ v1, per-group | 98.54% (s64), 97.49% (s32) | 31 (s64) |
 | W8 trunk (control, needs `--ctx 256`) | 99.75% (s64) | 44, block ids 128/128 identical to golden |
 | W8 trunk + `--kv-fp8` | 99.54% | 44 |
 
@@ -39,19 +42,19 @@ Graphed ms/forward, stop rule off, fp8 KV. RTX 4060: median of 21 alternating ru
 
 | | RTX 4060, gsm8k0 | L4, gsm8k0 | L4, humaneval0 |
 |---|---|---|---|
-| GPTQ v1 (default) | 34.5 | 25.0 | 25.3 |
+| GPTQ v1 | 34.5 | 25.0 | 25.3 |
 | GPTQ v2 | 34.4 | 25.5 | 25.6 |
-| SVDQ | 30.4 | 24.5 | 24.7 |
+| SVDQ (default) | 30.4 | 24.5 | 24.7 |
 
 Whole exams, reply tokens per second (prefill included). RTX 4060: seeds 1973-1975. L4: seeds 1976-1980.
 
 | | GPU | HumanEval | GSM8K | MBPP | SVAMP | ms/forward | peak VRAM |
 |---|---|---|---|---|---|---|---|
-| GPTQ v1 (default) | RTX 4060 | 181 | 134 | 111 | 114 | 34.3-35.5 | 6981 MB |
-| SVDQ | RTX 4060 | 189 | 145 | 99 | 125 | 30.1-30.9 | 7650 MB |
-| GPTQ v1 (default) | L4 | 231 | 170 | 147 | 144 | 26.9-27.7 | 7040 MB |
+| GPTQ v1 | RTX 4060 | 181 | 134 | 111 | 114 | 34.3-35.5 | 6981 MB |
+| SVDQ (default) | RTX 4060 | 189 | 145 | 99 | 125 | 30.1-30.9 | 7650 MB |
+| GPTQ v1 | L4 | 231 | 170 | 147 | 144 | 26.9-27.7 | 7040 MB |
 | GPTQ v2 | L4 | 233 | 176 | 146 | 143 | 26.7-27.6 | 7040 MB |
-| SVDQ | L4 | 216 | 169 | 117 | 142 | 26.3-27.3 | 7709 MB |
+| SVDQ (default) | L4 | 216 | 169 | 117 | 142 | 26.3-27.3 | 7709 MB |
 
 - tok/s also depends on how long the replies are and how many forwards they take: SVDQ writes shorter MBPP replies. On the L4 an average answer
   takes 0.77-0.79 s with all three.
@@ -101,11 +104,11 @@ not bring data into the L2 on this GPU), and a second kernel that loads weights 
 
 Engine files with a low-rank branch on int8-activation linears are not supported; none was published.
 
-## Weight versions: GPTQ v1 (default), GPTQ v2 and SVDQ
+## Weight versions
 Three sets of 4-bit trunk weights for the same model. All three are on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine);
 the [README](README.md#weight-versions) has the download and convert commands. The head and input projection are the same W8.
 
-| | GPTQ v1 (default) | GPTQ v2 | SVDQ |
+| | GPTQ v1 | GPTQ v2 | SVDQ (default) |
 |---|---|---|---|
 | engine file on Hugging Face | `flung8b_gptq.eng` | `flung8b_gptq_v2.eng` | `flung8b_svdq.eng` |
 | weights only | `gptq/` | `gptq_v2/` | `svdq/` |
@@ -119,7 +122,10 @@ the [README](README.md#weight-versions) has the download and convert commands. T
 
 **What differs between the two GPTQ versions:** only the calibration. The file format, size, speed and memory are the same.
 v2 uses more prompts, none from GSM8K, MBPP, HumanEval or SVAMP, and fits the rounding to the int8 inputs the engine really
-uses. That makes v2 the cleaner comparison, but its scores are not measurably better (below), so v1 stays the default.
+uses. That makes v2 the cleaner comparison, but its scores are not measurably better (below).
+
+**Why SVDQ is the default:** the least time per forward on the RTX 4060 (30.4 ms against 34.5), and no measurable difference over all 764 problems.
+The price is 0.7 GB more VRAM, so less context, and a HumanEval score 3.8 points under v1 that may or may not be chance (p = 0.07).
 
 The 256 prompts are in `golden/quant/refit/calib_mixed_prompts.jsonl` (240 fitted, 16 held out). They are a fixed random pick from
 [Dolly 15k](https://huggingface.co/datasets/databricks/databricks-dolly-15k),
@@ -132,9 +138,9 @@ everything else on an L4 (24 GB, sm_89, Google Colab, CUDA 13.0). The two GPUs g
 
 | | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems |
 |---|---|---|---|---|---|
-| GPTQ v1 (default) | 69.21 | 89.19 | 67.69 | 85.38 | 78.27 |
+| GPTQ v1 | 69.21 | 89.19 | 67.69 | 85.38 | 78.27 |
 | GPTQ v2 | 66.46 | 88.88 | 66.88 | 85.81 | 77.50 |
-| SVDQ | 65.40 | 88.62 | 66.56 | 87.75 | 77.63 |
+| SVDQ (default) | 65.40 | 88.62 | 66.56 | 87.75 | 77.63 |
 
 Paired per problem, minus v1, in points with 95% CI and sign test p:
 
@@ -153,8 +159,8 @@ Per seed, 1973 to 1980:
 
 - No version is measurably better or worse than v1: every range includes 0.
 - A lower layer error did not give higher scores.
-- SVDQ against bf16 step by step, on the reference's own inputs (8 golden runs of 4 prompts, 187 steps): 93.15% argmax agreement, relative x0 error 0.210.
-- SVDQ needs about 0.7 GB more than v1, so on an 8 GB card use `--kv-fp8` or a smaller `--ctx` if other programs need VRAM.
+- SVDQ against bf16 step by step, on the reference's own inputs (8 golden runs of 4 prompts, 187 steps): 93.4% argmax agreement, against 95.3% for GPTQ v1. On natalia_s64 alone: 97.46% against 98.58%.
+- SVDQ needs about 0.7 GB more than v1, so on an 8 GB card use `--kv-fp8` or a smaller `--ctx` if other programs need VRAM (see [Context and VRAM](#context-and-vram)).
 
 ### Other calibration data I tried
 Same two methods, other prompts; 3 seeds, run before the last speed changes to the engine. Not recommended, listed so the choice above is visible.
@@ -191,13 +197,14 @@ unmodified code on an NVIDIA L4 (`eval/bf16_humaneval.py`).
 | | seed 1973 | seed 1974 | seed 1975 | mean |
 |---|---|---|---|---|
 | original bf16 | 68.90 | 69.51 | 68.29 | 68.90 |
-| engine (default, GPTQ v1) | 67.68 | 67.68 | 71.34 | 68.90 |
+| engine, SVDQ (default) | 64.63 | 68.29 | 63.41 | 65.44 |
+| engine, GPTQ v1 | 67.68 | 67.68 | 71.34 | 68.90 |
 
-- Engine minus bf16: 0.0 pt, 95% CI [-3.66, 3.46], sign test p = 1.0 (14 problems better, 14 worse). So there is no measurable loss. GPTQ v2:
-  -2.24 [-6.10, 1.63], p = 0.28. SVDQ: -3.46 [-7.93, 0.81], p = 0.11.
-- Over 492 samples: both right 316, only the engine right 23, only bf16 right 23, both wrong 130.
+- SVDQ minus bf16: -3.46 pt, 95% CI [-7.93, 0.81], sign test p = 0.11. The range includes 0, so a loss is not proven, but it is not ruled out either.
+- GPTQ v1 minus bf16: 0.0 pt [-3.66, 3.46], p = 1.0 (14 problems better, 14 worse), so no measurable loss. GPTQ v2: -2.24 [-6.10, 1.63], p = 0.28.
+- GPTQ v1 over 492 samples: both right 316, only the engine right 23, only bf16 right 23, both wrong 130.
 - The original model writes garbled code too (for example `range(1 1)`).
-- bf16 is 1.8 pt under the lab's 70.7 in this setup, so quantization does not explain the gap to the lab number.
+- bf16 is 1.8 pt under the lab's 70.7 in this setup, so quantization does not explain all of the gap to the lab number.
 - This run replaces an earlier one that scored 66.67 (65.24 / 66.46 / 68.29). That one streamed the model block by block
   (`ref/stream_model.py`) on a rented RTX 5060 Ti. The two runs differ by 2.24 pt [-0.41, 5.08], p = 0.50, which is
   within noise: expect a 3-seed mean to move by about 2 pt.
@@ -220,7 +227,7 @@ of 128 (`FLUNG_A8_MASK`, default 15). One scale per token is not enough: the Swi
 
 - Teacher-forced argmax agreement with the bf16 goldens (measured with the fp16 output head):
 
-  | golden run | steps | int8 activations (default) | fp16 activations (`--no-a8`) |
+  | golden run | steps | int8 activations | fp16 activations (`--no-a8`) |
   |---|---|---|---|
   | natalia_s64 | 44 | 98.54% | 98.62% |
   | natalia_s32 | 14 | 97.49% | 97.66% |
@@ -237,22 +244,23 @@ of 128 (`FLUNG_A8_MASK`, default 15). One scale per token is not enough: the Swi
   the overflow fallback was never used.
 
 ## Context and VRAM
-Measured on an earlier build and not repeated since; the peak in the task evals moved by only 3 MB.
+Peak VRAM in MB on the RTX 4060 for one gsm8k0 reply. It is device-wide (`cudaMemGetInfo`), with almost nothing else on the GPU (38 MB).
 
-"VRAM used" is device-wide (`cudaMemGetInfo`), measured with no other GPU process running.
-
-| KV | ctx 4096 | ctx 8192 | ctx 12288 |
-|---|---|---|---|
-| fp16 | 6966 MB | does not fit (8 GB) | - |
-| fp8 (`--kv-fp8`) | 5905 MB | 6903 MB | 7901 MB |
+| weights | KV | ctx 2048 | ctx 4096 | ctx 4608 | ctx 5120 | ctx 6144 | ctx 8192 | ctx 9216 |
+|---|---|---|---|---|---|---|---|---|
+| SVDQ (default) | fp16 | 6645 | 7643 | 7895 | 8142 | - | - | - |
+| SVDQ (default) | fp8 (`--kv-fp8`) | - | 6599 | - | - | 7106 | 7614 | 7866 |
+| GPTQ v1 | fp16 | 5978 | 6976 | 7228 | 7475 | - | - | - |
+| GPTQ v1 | fp8 (`--kv-fp8`) | - | 5932 | - | - | 6440 | 6947 | 7199 |
 
 - KV costs ~0.49 MB per token with fp16 and ~0.24 MB per token with fp8.
-- Largest context under the 7.3 GB budget, interpolated rather than measured: ~4.7k with fp16 KV and ~9.8k with fp8 KV.
-- `tests/long_context.sh 150`: a code word placed in 3791 prompt tokens is recalled correctly with the default
-  path (peak 7230 MB at `--ctx 4608`), with `--no-a8` and with `--kv-fp8` (peak 6041 MB).
+- Largest context under the 7.3 GB budget, interpolated rather than measured: SVDQ ~3.4k with fp16 KV and ~6.9k with fp8 KV, GPTQ ~4.7k and ~9.6k.
+- With SVDQ the default `--ctx 4096` is over that budget. It runs on the laptop, whose desktop barely uses the NVIDIA GPU. If other programs do, use `--kv-fp8`.
+- `tests/long_context.sh 150`: a code word placed in 3791 prompt tokens is recalled correctly at `--ctx 4608` by SVDQ with `--kv-fp8`
+  (peak 6729 MB), and by GPTQ v1 with fp16 KV, with `--no-a8` and with `--kv-fp8` (peak 6062 MB).
 
 ### Recall quality past 4k tokens
-Default W4A8 engine with `--kv-fp8`, 64 steps, seed 1973. A passphrase ("MAGNOLIA-nn") is hidden at 10%, 50% or 90%
+GPTQ v1 with `--kv-fp8`, 64 steps, seed 1973. A passphrase ("MAGNOLIA-nn") is hidden at 10%, 50% or 90%
 of unrelated filler (GSM8K test questions), then asked for. "Multi" hides four similar passphrases and asks for one.
 
 | Prompt | Start (10%) | Middle (50%) | End (90%) | Multi | Peak VRAM |
@@ -396,4 +404,4 @@ Natalia teacher-forced argmax agreement:
 - W4 quality: free-run trajectories diverge from bf16 earlier than the W8 control does.
 - FP8 KV scales (per-row, fa57d86) show no measurable parity effect vs unscaled on natalia in any engine tested.
 - W4A8 costs 0.07-0.17 pt of teacher-forced agreement on one golden prompt. The task evals show no measurable quality loss.
-- Converter peak RSS: 7445 MB with plain reads (default GPTQ conversion, re-measured). The earlier mmap version peaked at 11 GB.
+- Converter peak RSS: 7445 MB with plain reads (GPTQ v1 conversion, re-measured). The earlier mmap version peaked at 11 GB.
