@@ -143,8 +143,7 @@
   if ((c = $('agree'))) {
     barChart(c, [
       { label: 'W4 RTN', vals: [97.8] },
-      { label: 'W4A8 per-token (earlier default)', vals: [98.47] },
-      { label: 'W4A8 per-group (default)', vals: [98.54] },
+      { label: 'W4A8 (default)', vals: [98.54] },
       { label: 'W4 GPTQ, fp16 activations', vals: [98.6] },
       { label: 'W8 trunk + fp8 KV', vals: [99.54] },
       { label: 'W8 trunk (control)', vals: [99.75] }
@@ -153,37 +152,34 @@
   }
   if ((c = $('prof'))) {
     barChart(c, [
-      { label: 'mlp0 (matrix multiply)', vals: [20.3, 10.3] }, { label: 'qkv (matrix multiply)', vals: [10.5, 5.6] },
-      { label: 'mlp2 (matrix multiply)', vals: [9.6, 5.0] }, { label: 'output head (matrix multiply)', vals: [4.3, 3.8] },
-      { label: 'proj (matrix multiply)', vals: [4.0, 2.6] }, { label: 'sampler (picks the words)', vals: [3.3, 3.1] },
-      { label: 'attention', vals: [1.1, 1.0] }, { label: 'small steps (norms, SwiGLU, adding)', vals: [3.4, 3.4] }
-    ], { max: 22, dec: true, cls: ['c', ''], ticks: [[0, '0 ms'], [5, '5 ms'], [10, '10 ms'], [15, '15 ms'], [22, '22 ms']],
-      scale: 'milliseconds per forward pass, 0 to 22 (lower is faster)' });
+      { label: 'mlp0 (matrix multiply)', vals: [8.1, 8.6] }, { label: 'mlp2 (matrix multiply)', vals: [4.6, 4.8] },
+      { label: 'qkv (matrix multiply)', vals: [4.4, 4.9] }, { label: 'output head (matrix multiply)', vals: [2.6, 2.6] },
+      { label: 'proj (matrix multiply)', vals: [2.1, 2.5] }, { label: 'small steps (norms, SwiGLU, adding)', vals: [3.2, 1.5] },
+      { label: 'attention', vals: [0.7, 0.7] }, { label: 'sampler (picks the words)', vals: [0.1, 0.1] }
+    ], { max: 10, dec: true, unit: ' ms', cls: ['', 'a'], ticks: [[0, '0 ms'], [5, '5<span class="u"> ms</span>'], [10, '10 ms']], scale: 'milliseconds per forward pass, 0 to 10 (lower is faster)' });
   }
   if ((c = $('speedup'))) {
-    barChart(c, [{ label: 'time per forward pass, ms (lower is better)', vals: [56.7, 35.0], max: 60 }].map(function (r) { return r; }), { max: 60, cls: ['c', ''], ticks: [[0, '0 ms'], [20, '20<span class="u"> ms</span>'], [40, '40<span class="u"> ms</span>'], [60, '60 ms']], scale: 'milliseconds per forward pass, 0 to 60 (lower is faster)' });
-    barChart(c, [{ label: 'tokens per second, coding questions (higher is better)', vals: [104.1, 159.6] }], { max: 160, cls: ['c', ''], ticks: [[50, ''], [100, '']] });
-    barChart(c, [{ label: 'tokens per second, math questions (higher is better)', vals: [73.1, 115.0] }], { max: 160, cls: ['c', ''], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [160, '160 tok/s']], scale: 'tokens per second for both tok/s rows, 0 to 160 (higher is faster)' });
-    c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--coral)"></i>16-bit activations (<code>--no-a8</code>)</span><span><i class="sw" style="background:var(--teal)"></i>8-bit activations, W4A8 (default)</span>'));
+    barChart(c, [
+      { label: 'mlp0', vals: [20.3, 10.3] }, { label: 'qkv', vals: [10.5, 5.6] }, { label: 'mlp2', vals: [9.6, 5.0] }, { label: 'proj', vals: [4.0, 2.6] }
+    ], { max: 22, dec: true, unit: ' ms', cls: ['c', ''], ticks: [[0, '0 ms'], [10, '10<span class="u"> ms</span>'], [22, '22 ms']], scale: 'milliseconds per forward pass, 0 to 22 (lower is faster)' });
+    c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--coral)"></i>16-bit activations (<code>--no-a8</code>)</span><span><i class="sw" style="background:var(--teal)"></i>8-bit activations (default)</span>'));
   }
   if ((c = $('newengine'))) {
     barChart(c, [
-      { label: 'SVDQ, RTX 4060', vals: [40.7, 27.9] }, { label: 'GPTQ v1 (default), RTX 4060', vals: [36.9, 33.3] },
-      { label: 'SVDQ, NVIDIA L4', vals: [34.0, 24.5] }, { label: 'GPTQ v1 (default), NVIDIA L4', vals: [28.1, 25.0] },
-      { label: 'GPTQ v2, NVIDIA L4', vals: [28.8, 25.5] }
-    ], { max: 45, dec: true, unit: ' ms', cls: ['c', ''], ticks: [[0, '0 ms'], [10, ''], [20, '20<span class="u"> ms</span>'], [30, ''], [45, '45 ms']], scale: 'milliseconds per forward pass, 0 to 45 (lower is faster)' });
-    c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--coral)"></i>earlier engine</span><span><i class="sw" style="background:var(--teal)"></i>faster engine</span>'));
+      { label: 'GPTQ v1 (default)', vals: [33.3, 25.0] }, { label: 'GPTQ v2', vals: [null, 25.5] }, { label: 'SVDQ', vals: [27.9, 24.5] }
+    ], { max: 40, dec: true, unit: ' ms', cls: ['', 'a'], ticks: [[0, '0 ms'], [20, '20<span class="u"> ms</span>'], [40, '40 ms']], scale: 'milliseconds per forward pass, 0 to 40 (lower is faster)' });
+    c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--teal)"></i>NVIDIA RTX 4060</span><span><i class="sw" style="background:var(--amber)"></i>NVIDIA L4</span>'));
   }
-  var names = ['W4A16 (16-bit activations)', 'W4A8 (default)', 'wait for 6 stable steps, not 4', 'at most 32 steps, not 64', '8-bit qkv + proj, 8-bit cache', '8-bit proj + late mlp2, 8-bit cache', '8-bit trunk (W8), 8-bit cache'];
-  var gsm = [[89.5, [89.5, 89.5, 89.5]], [88.33, [88.0, 88.5, 88.5]], [89.5, [90.0, 89.0, 89.5]], [89.5, [89.5, 90.0, 89.0]], [89.83, [88.0, 91.0, 90.5]], [89.67, [87.5, 90.5, 91.0]], [null, []]];
-  var he = [[68.09, [68.9, 66.46, 68.9]], [68.70, [67.68, 67.68, 70.73]], [68.29, [71.34, 66.46, 67.07]], [66.66, [64.63, 67.68, 67.68]], [66.87, [68.29, 67.07, 65.24]], [68.09, [68.9, 65.85, 69.51]], [68.90, [69.51, 67.68, 69.51]]];
+  var names = ['GPTQ v1 (default)', 'GPTQ v2', 'SVDQ'];
+  var gsm = [[89.19, [87.5, 89.5, 90.5, 89.0, 90.5, 88.5, 88.0, 90.0]], [88.88, [88.5, 89.5, 88.0, 90.5, 88.5, 89.0, 90.0, 87.0]], [88.62, [88.5, 90.0, 86.0, 88.5, 88.5, 89.5, 89.0, 89.0]]];
+  var he = [[69.21, [67.68, 67.68, 71.34, 69.51, 71.34, 69.51, 69.51, 67.07]], [66.46, [63.41, 66.46, 70.12, 64.63, 68.29, 64.63, 66.46, 67.68]], [65.40, [64.63, 68.29, 63.41, 67.07, 66.46, 64.63, 65.85, 62.8]]];
   function toRows(d) { return d.map(function (r, i) { return { label: names[i], mean: r[0], seeds: r[1] }; }); }
-  if ((c = $('c-gsm'))) dotChart(c, toRows(gsm), { min: 86, max: 92, refs: [87.9, 88.5], ticks: [[86, '86%'], [88, '88%'], [90, '90%'], [92, '92%']], scale: 'accuracy %, 86 to 92 (higher is better; axis does not start at 0)' });
-  if ((c = $('c-he'))) dotChart(c, toRows(he).concat({ label: 'the original model, run by me', mean: 68.90, seeds: [68.9, 69.51, 68.29] }), { min: 62, max: 72, refs: [70.7, 70.3], ticks: [[62, '62%'], [64, '64%'], [66, '66%'], [68, '68%'], [70, '70%'], [72, '72%']], scale: 'accuracy %, 62 to 72 (higher is better; axis does not start at 0)' });
+  if ((c = $('c-gsm'))) dotChart(c, toRows(gsm), { min: 84, max: 92, refs: [87.9], ticks: [[84, '84%'], [86, '86%'], [88, '88%'], [90, '90%'], [92, '92%']], scale: 'accuracy %, 84 to 92 (higher is better; axis does not start at 0)' });
+  if ((c = $('c-he'))) dotChart(c, toRows(he).concat({ label: 'the original model, run by me', mean: 68.90, seeds: [68.9, 69.51, 68.29] }), { min: 62, max: 72, refs: [70.7], ticks: [[62, '62%'], [64, '64%'], [66, '66%'], [68, '68%'], [70, '70%'], [72, '72%']], scale: 'accuracy %, 62 to 72 (higher is better; axis does not start at 0)' });
   if ((c = $('c-tps'))) {
-    var tps = [[73.1, 104.1], [115.0, 159.6], [63.1, 84.5], [88.4, 123.4], [74.3, 99.6], [77.4, 100.7], [null, 106.9]];
-    barChart(c, tps.map(function (v, i) { return { label: names[i], vals: v }; }), { max: 160, cls: ['', 'a'], ticks: [[0, '0 tok/s'], [50, '50<span class="u"> tok/s</span>'], [100, '100<span class="u"> tok/s</span>'], [160, '160 tok/s']],
-      scale: 'tokens per second, 0 to 160 (higher is faster)' });
+    var tps = [[170, 231], [176, 233], [169, 216]];
+    barChart(c, tps.map(function (v, i) { return { label: names[i], vals: v }; }), { max: 250, cls: ['', 'a'], ticks: [[0, '0 tok/s'], [100, '100<span class="u"> tok/s</span>'], [200, '200<span class="u"> tok/s</span>'], [250, '']],
+      scale: 'tokens per second, 0 to 250 (higher is faster)' });
   }
 
   /* ---------- 4. layer-by-layer check sweep ---------- */
@@ -223,7 +219,7 @@
     var subs = {};
     Object.keys(parts).forEach(function (k) { var x = parts[k].querySelectorAll('text'); subs[k] = { el: x[x.length - 1], txt: x[x.length - 1].textContent }; });
     // gauge: [label, max]; per step: [bar value or null, shown text, note]
-    var G = [['Weights', 18], ['Time per pass', 60], ['Speed', 180], ['HumanEval', 100], ['Context', 10000], ['Passes/block', 64]];
+    var G = [['Weights', 18], ['Time per pass', 60], ['Speed', 200], ['HumanEval', 100], ['Context', 10000], ['Passes/block', 64]];
     var D = '–';
     var steps = [
       { t: 'The starting point: too big', x: 'The original model is 18 GB. My GPU has 8 GB of memory, so it does not even load. The lab\'s published scores are the bar I have to match.',
@@ -235,15 +231,17 @@
         sub: { qkv: 'has weights: 16 → 4 bits', proj: 'has weights: 16 → 4 bits', mlp0: 'has weights: 16 → 4 bits', mlp2: 'has weights: 16 → 4 bits',
           inproj: 'has weights: 16 → 8 bits', head: 'has weights: 16 → 8 bits',
           ln1: 'just math, no weights', attn: 'just math, no weights', ln2: 'just math, no weights', swi: 'just math, no weights', qkn: 'math + a few tiny weights, not rounded' },
-        hot: ['qkv', 'proj', 'mlp0', 'mlp2', 'trunk'], keep: ['head', 'inproj'], g: [[4.61, '4.61 GB', 'engine file; 4565 MB in VRAM'], [56.7, '56.7 ms', 'fp16 activations'], [104, '104 tok/s', 'HumanEval prompts; GSM8K 73 tok/s'], [68.1, '68.1', 'GSM8K 89.5'], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
-      { t: 'Round the moving numbers too (W4A8)', x: 'The last step rounded the weights. Now the numbers flowing into the same four boxes are rounded as well, to 8-bit whole numbers, which the GPU multiplies much faster. One forward pass drops from 56.7 to 35.0 ms, and the tests show no measurable quality loss.',
-        hot: ['qkv', 'proj', 'mlp0', 'mlp2'], g: [[4.61, '4.61 GB', 'engine file'], [35.0, '35.0 ms', 'was 56.7 ms'], [160, '160 tok/s', 'HumanEval prompts; GSM8K 115 tok/s'], [68.7, '68.7', 'GSM8K 88.3'], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
+        hot: ['qkv', 'proj', 'mlp0', 'mlp2', 'trunk'], keep: ['head', 'inproj'], g: [[4.61, '4.61 GB', 'engine file; 4565 MB in VRAM'], [null, D, ''], [null, D, ''], [null, D, ''], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
+      { t: 'Round the moving numbers too (W4A8)', x: 'The last step rounded the weights. Now the numbers flowing into the same four boxes are rounded as well, to 8-bit whole numbers, which the GPU multiplies much faster. The four big multiplies then take about half the time.',
+        hot: ['qkv', 'proj', 'mlp0', 'mlp2'], g: [[4.61, '4.61 GB', 'engine file'], [null, D, ''], [null, D, ''], [null, D, ''], [4700, '~4.7k', 'tokens in 7.3 GB, fp16 KV cache'], [null, D, '']] },
       { t: 'Smaller notes, longer texts (optional)', x: 'The KV cache is where the model keeps its notes about the text so far, and it fills up the memory that is left. Storing it in 8 bits instead of 16 halves it, so about 9.8k tokens fit instead of 4.7k.',
         hot: ['kv', 'attn', 'clean'], g: [[4.61, '4.61 GB', 'engine file'], [null, D, ''], [null, D, ''], [null, D, ''], [9800, '~9.8k', 'tokens in 7.3 GB, fp8 KV (was ~4.7k)'], [null, D, '']] },
-      { t: 'Less waiting between jobs (CUDA graphs)', x: 'Every step runs the same list of GPU jobs. I record that list once and then start it with a single command, so the GPU does not wait for the CPU between jobs. Picking the words (the sampler) also runs on the GPU and looks only at the likely words.',
+      { t: 'Less waiting between jobs (CUDA graphs)', x: 'Every step runs the same list of GPU jobs. I record that list once and then start it with a single command, so the GPU does not wait for the CPU between jobs.',
         hot: ['trunk', 'head', 'sampler', 'inproj'], g: [[4.61, '4.61 GB', 'engine file'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, '']] },
+      { t: 'Move less data', x: 'Now the GPU mostly waits for its own memory. So the output head multiplies 8-bit whole numbers too, and notes the best score in every group of 128 words. The sampler then opens only the groups that matter. With the SVDQ weights, several small steps also happen inside the big multiplies.',
+        hot: ['head', 'sampler'], g: [[4.61, '4.61 GB', 'engine file'], [33.3, '33.3 ms', 'SVDQ: 27.9 ms'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, '']] },
       { t: 'Stop when the words stop changing', x: 'A block may take up to 64 steps, but most settle much sooner. If no word has changed for 4 steps in a row, I stop. In my tests that took about 17 to 22 forward passes per block on average, instead of 64.',
-        hot: ['sampler', 'stop'], keep: ['clean'], g: [[4.61, '4.61 GB', 'engine file'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, ''], [21.5, '~17–22', 'coding / math; the limit is 64']] }
+        hot: ['sampler', 'stop'], keep: ['clean'], g: [[4.61, '4.61 GB', 'engine file'], [33.3, '33.3 ms', ''], [181, '181 tok/s', 'HumanEval prompts; GSM8K 134 tok/s'], [69.2, '69.2', 'GSM8K 89.2'], [4700, '~4.7k', 'tokens; ~9.8k with the 8-bit cache'], [21.5, '~17–22', 'coding / math; the limit is 64']] }
     ];
     var gEl = $('t-gauges'), bars = [];
     G.forEach(function (gd, gi) {

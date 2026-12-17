@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612170300">
+<link rel="stylesheet" href="style.css?v=202612171600">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612170300" defer></script>
+<script src="app.js?v=202612171600" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -35,11 +35,11 @@
 <div class="stats">
 <div class="stat"><b>181 tok/s</b><span>speed on coding questions (a token is a word or part of one)</span></div>
 <div class="stat"><b>134 tok/s</b><span>speed on math questions</span></div>
-<div class="stat"><b>89.2% · 68.9%</b><span>correct answers: math test (GSM8K) · coding test (HumanEval)</span></div>
+<div class="stat"><b>89.2% · 69.2%</b><span>correct answers: math test (GSM8K) · coding test (HumanEval)</span></div>
 <div class="stat"><b>6981 MB</b><span>most GPU memory used during the tests</span></div>
 <div class="stat"><b>~9.8k</b><span>tokens of text fit in memory with the smaller cache (it reliably remembers ~4k)</span></div>
 </div>
-<p class="cap">Default settings, averaged over 3 runs on 200 math and 164 coding problems. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original. When I ran the original myself, it got 68.9% on the coding test.</p>
+<p class="cap">Default settings, 200 math and 164 coding problems. Scores are the average of 8 runs, speeds of 3 runs on the RTX 4060. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original. When I ran the original myself, it got 68.9% on the coding test.</p>
 
 <div class="card" id="start">
 <h3>New here? Six words are enough to start</h3>
@@ -274,8 +274,8 @@
 <div class="dq" role="img" aria-label="Eight numbers in two groups; one of them, 127, is an outlier. With one scale per token the seven small numbers turn into 0 or 1. With one scale per group, the group without the outlier keeps its values."><div class="dl"></div><div class="dg">group 1</div><div class="dg g2">group 2</div><div class="dl">original numbers</div><div class="dc">0.2</div><div class="dc">0.4</div><div class="dc">0.7</div><div class="dc">0.3</div><div class="dc g2">127</div><div class="dc">0.6</div><div class="dc">0.3</div><div class="dc">0.4</div><div class="dl"><b>per token</b>: one scale for all</div><div class="dc bad">0.0</div><div class="dc bad">0.0</div><div class="dc bad">1.0</div><div class="dc bad">0.0</div><div class="dc ok g2">127</div><div class="dc bad">1.0</div><div class="dc bad">0.0</div><div class="dc bad">0.0</div><div class="dl"><b>per group</b>: one scale each</div><div class="dc ok">0.2</div><div class="dc ok">0.4</div><div class="dc ok">0.7</div><div class="dc ok">0.3</div><div class="dc ok g2">127</div><div class="dc bad">1.0</div><div class="dc bad">0.0</div><div class="dc bad">0.0</div></div>
 <div class="legend dqk"><span><i class="ok"></i>still close to the original</span><span><i class="bad"></i>lost: rounded to 0 or 1</span></div>
 <ul class="dul">
-<li><b>Per token</b> (earlier version): one ruler for the whole list. The 127 forces steps of 1.0, so every small number is ruined.</li>
-<li><b>Per group</b> (now): the list is cut into groups of 128 and each gets its own ruler. The 127 can only hurt its own group.</li>
+<li><b>Per token</b>: one ruler for the whole list. The 127 forces steps of 1.0, so every small number is ruined.</li>
+<li><b>Per group</b> (what I use): the list is cut into groups of 128 and each gets its own ruler. The 127 can only hurt its own group.</li>
 </ul>
 <p class="cap">Made-up numbers, real rounding rule, and groups of 4 instead of 128 to fit the page. The problem is real: in this model some inputs of mlp2 are up to 741 times larger than is typical.</p>
 
@@ -283,8 +283,7 @@
 <div class="tw"><table>
 <tr><th>name</th><th>weights</th><th>activations</th><th>same word</th><th>different words per 128</th></tr>
 <tr><td>W4 RTN</td><td>4-bit, simple rounding</td><td>fp16</td><td>97.8%</td><td>2.8</td></tr>
-<tr><td>W4A8 per-token (earlier default)</td><td>4-bit, GPTQ</td><td>8-bit, one scale per token; mlp2 had to stay fp16</td><td>98.47%</td><td>2.0</td></tr>
-<tr><td><b>W4A8 per-group (default)</b></td><td>4-bit, GPTQ</td><td>8-bit, one scale per group of 128</td><td><b>98.54%</b></td><td><b>1.9</b></td></tr>
+<tr><td><b>W4A8 (default)</b></td><td>4-bit, GPTQ</td><td>8-bit, one scale per group of 128</td><td><b>98.54%</b></td><td><b>1.9</b></td></tr>
 <tr><td>W4 GPTQ, fp16 activations</td><td>4-bit, GPTQ</td><td>fp16</td><td>98.6%</td><td>1.8</td></tr>
 <tr><td>W8 trunk + fp8 KV</td><td>8-bit</td><td>fp16, with the KV cache (the model's memory) in 8 bits</td><td>99.54%</td><td>0.6</td></tr>
 <tr><td>W8 trunk (control)</td><td>8-bit</td><td>fp16</td><td>99.75%</td><td>0.3</td></tr>
@@ -292,7 +291,7 @@
 <p><b>What this tells you:</b></p>
 <ul class="dul">
 <li>The W8 trunk is a <b>control</b>: a test to check the engine itself. With almost no rounding it nearly matches the original, so the code is right. It barely fits on my 8 GB card and leaves almost no room for text, so it's only for testing.</li>
-<li>The default is only 0.06 points below fp16 activations, and each forward pass takes 35.0 ms instead of 56.7 ms. That is why I use it.</li>
+<li>The default is only 0.06 points below fp16 activations, and its big matrix multiplies take about half the time. That is why I use it.</li>
 <li>A different word is not always a wrong word. On this prompt, every word the default picked was among the original model's top five choices. The task scores in the Results section check whether the final answers are still right.</li>
 </ul>
 </div>
@@ -302,55 +301,66 @@
 <section id="fast">
 <span class="eyebrow">4 · Speed</span>
 <h2>Making it fast</h2>
-<p class="lede">Shrinking the weights made the model fit, but not faster. With 128 tokens at once, the GPU spends its time <b>calculating</b>, not waiting for memory. So to go faster, the calculating itself had to get cheaper.</p>
+<p class="lede">Shrinking the weights made the model fit. Making it fast took three more ideas: <b>calculate with small whole numbers</b>, <b>move less data</b>, and <b>skip work nobody needs</b>.</p>
 
 <div class="card">
 <h3>Where one forward pass spends its time</h3>
-<p style="margin-top:0">Almost all of the work is <b>matrix multiplication</b>: multiplying big tables of weights with the numbers flowing through. Shorter bars are better, and green is the version I use now. The biggest jobs are mlp0, qkv and mlp2, three of the boxes from the diagram in section 1.</p>
+<p style="margin-top:0">Almost all of the work is <b>matrix multiplication</b>: multiplying big tables of weights with the numbers flowing through. The biggest jobs are mlp0, mlp2 and qkv, three of the boxes from the diagram in section 1. GPTQ and SVDQ are two ways to shrink the weights, compared in <a href="#versions">section 6</a>.</p>
 <div class="chart" id="prof"></div>
-<div class="key"><span><i class="sw" style="background:var(--coral)"></i>16-bit activations (56.7 ms total)</span><span><i class="sw" style="background:var(--teal)"></i>8-bit activations, W4A8 (35.0 ms total)</span></div>
-<p class="cap">ms = thousandths of a second. For the curious: profile from <code>FLUNG_PROFILE=1</code>, without CUDA graphs. The input projection (0.2 ms) is not shown.</p>
+<div class="key"><span><i class="sw" style="background:var(--teal)"></i>GPTQ v1, the default (26.0 ms total)</span><span><i class="sw" style="background:var(--amber)"></i>SVDQ (25.9 ms total)</span></div>
+<p class="cap">ms = thousandths of a second. Measured on an NVIDIA L4 with <code>FLUNG_PROFILE=1</code>, without CUDA graphs. The input projection (0.2 ms) is not shown. SVDQ's matrix multiplies also do its correction and most of the small steps.</p>
 </div>
 
 <div class="card">
-<h3>The big win: 8-bit activations (W4A8)</h3>
-<p style="margin-top:0">Multiplying 23 × 41 is easier than 23.0817 × 41.3309. GPUs feel the same: they have special circuits ("tensor cores") that multiply small whole numbers much faster. So I also round the numbers flowing <i>through</i> the model (the activations) to 8-bit whole numbers. The big matrix multiplies then run about twice as fast. To keep rounding from hurting quality, every group of 128 numbers gets its own scale, as shown in section 3.</p>
+<h3>Idea 1: calculate with small whole numbers (W4A8)</h3>
+<p style="margin-top:0">Multiplying 23 × 41 is easier than 23.0817 × 41.3309. GPUs feel the same: they have special circuits ("tensor cores") that multiply small whole numbers much faster. So I also round the numbers flowing <i>through</i> the model (the activations) to 8-bit whole numbers. The big matrix multiplies then take about <b>half the time</b>. To keep rounding from hurting quality, every group of 128 numbers gets its own scale, as shown in section 3.</p>
 <div class="chart" id="speedup"></div>
-<p class="cap">The tests in section 6 show no measurable quality loss, so this is the default. For the curious: it applies to qkv, proj, mlp0 and mlp2. Time per pass is measured without CUDA graphs. One matrix multiply is off by 6.5e-3 relative to fp64 (8.6e-3 to 9.1e-3 with one scale per token). The 16-bit tok/s bars come from an earlier build.</p>
+<p class="cap">Time per forward pass on the RTX 4060 for the four matrix multiplies of GPTQ. SVDQ rounds these numbers to 4 bits instead. The output head also multiplies 8-bit whole numbers. One matrix multiply is off by 6.5e-3 relative to fp64.</p>
 </div>
 
 <div class="card" id="faster">
-<h3>A faster engine: less waiting for memory</h3>
-<p style="margin-top:0">After W4A8, the GPU spent much of its time <b>waiting for data</b>, not calculating. So the next version moves less of it. The weight files are the same and need no new download. SVDQ, one of the three sets of weights in <a href="#versions">section 6</a>, used to be the slowest. Now each pass is the quickest on the RTX 4060, and about level with GPTQ on the L4.</p>
-<div class="chart" id="newengine"></div>
+<h3>Idea 2: move less data</h3>
+<p style="margin-top:0">Once the calculating is cheap, the GPU mostly <b>waits for data</b>. Reading the weights from its memory takes longer than multiplying them. So the engine reads and writes as little as it can.</p>
 <ul class="dul">
-<li><b>All weights: skip unlikely words.</b> To pick a word, the engine used to scan all ~152,000 scores. Now it looks at the best score of every group of 128 words and opens only the groups that matter: 3.4 → 0.1 ms.</li>
-<li><b>All weights: whole numbers in the output head.</b> The head now also multiplies 8-bit whole numbers: 4.1 → 2.8 ms.</li>
-<li><b>SVDQ: straight to the calculator.</b> The weights are stored in exactly the order the tensor cores read them, so they are no longer copied to a waiting area first.</li>
-<li><b>SVDQ: several jobs in one pass.</b> The small correction, the normalizing and SwiGLU now happen inside the big matrix multiplies. The largest one writes 2.5 MB instead of 9.8 MB.</li>
+<li><b>Look only at likely words.</b> The model scores ~152,000 words at every step. While the output head calculates those scores, it also notes the best one in every group of 128 words. Picking the words then opens only the groups that matter, and takes 0.1 ms.</li>
+<li><b>Straight to the calculator (SVDQ).</b> The weights are stored in exactly the order the tensor cores read them, so they are never copied to a waiting area first.</li>
+<li><b>Several jobs in one pass (SVDQ).</b> The small correction, the normalizing and SwiGLU happen inside the big matrix multiplies. The numbers are already there, so nothing has to be written out and read back.</li>
+<li><b>Small results (SVDQ).</b> The largest multiply, mlp0, writes only 2.5 MB per layer. That fits in the GPU's fast on-chip memory, next to the weights.</li>
 </ul>
-<p class="cap">Time for one forward pass on one GSM8K question, with the early stop off: middle value of 7 runs, old and new engine taking turns. The milliseconds in the list are from the RTX 4060. Some ideas for SVDQ come from <a href="https://github.com/nunchaku-ai/nunchaku">Nunchaku</a>; the code is written for this model. The charts above and the score charts in section 6 show the earlier engine. Details and what didn't work: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#faster-engine">RESULTS.md</a>.</p>
+<p class="cap">Storing data in tensor-core order and merging the correction into other steps are ideas from <a href="https://github.com/nunchaku-ai/nunchaku">Nunchaku</a>; the code is written for this model. The full list, and what didn't help: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#how-the-engine-is-made-fast">RESULTS.md</a>.</p>
 </div>
 
-<div class="grid2">
-<div class="card" style="margin:1.4rem 0 0"><h3>Fewer steps, less waiting</h3><p style="margin-top:0"><b>Stop early:</b> when the words stop changing, the remaining steps are skipped. <b>Launch once:</b> every step runs the same list of GPU jobs, so I record the list once (a "CUDA graph") and start it with one command instead of many.</p><p class="cap">You can also cap it at 32 steps instead of 64. The lab's own table shows 6.5 tokens per pass instead of 4.8, at the same quality.</p></div>
-<div class="card" style="margin:1.4rem 0 0"><h3>Only look at likely words</h3><p style="margin-top:0">After each step the model blends its likely words into a hint for the next step. It knows ~152,000 words, but usually only a few are likely, so I blend just those and skip the rest.</p><p class="cap">Early, noisy steps can have a huge number of candidates. Then it falls back to the full calculation. (The technical name is sparse top-p.)</p></div>
+<div class="card">
+<h3>Idea 3: skip work nobody needs</h3>
+<ul class="dul">
+<li><b>Stop early.</b> When the words stop changing, the remaining steps are skipped. Most blocks need about 17 to 22 passes, not 64.</li>
+<li><b>Launch once.</b> Every step runs the same list of GPU jobs, so I record the list once (a "CUDA graph") and start it with one command instead of many.</li>
+<li><b>Blend only likely words.</b> After each step the model mixes its likely words into a hint for the next step. Usually only a few are likely, so I mix just those. (The technical name is sparse top-p.)</li>
+</ul>
+<p class="cap">You can also cap it at 32 steps instead of 64. The lab's own table shows 6.5 tokens per pass instead of 4.8, at the same quality. Early, noisy steps can have a huge number of likely words; then the engine falls back to the full calculation.</p>
 </div>
+
+<div class="card">
+<h3>The result: time per forward pass</h3>
+<div class="chart" id="newengine"></div>
+<p class="cap">One GSM8K question with the early stop off, middle value of 7 runs. GPTQ v2 has the same format as v1 and has not been run on the RTX 4060.</p>
+</div>
+
 <div class="card" id="tour">
 <h3>How it was made to fit and run fast, step by step</h3>
-<p style="margin-top:0">The whole story in 7 steps, on the diagram from section 1. Press <b>Next</b> to move on. Each step lights up the boxes it changed, and the small gauges show what I measured. A dash means I didn't measure that separately.</p>
+<p style="margin-top:0">The whole story in 8 steps, on the diagram from section 1. Press <b>Next</b> to move on. Each step lights up the boxes it changed, and the small gauges show what I measured. A dash means I didn't measure that separately.</p>
 <div class="tctl" role="group" aria-label="Walkthrough controls">
 <button type="button" id="t-prev">◀ Prev</button>
 <button type="button" id="t-play">▶ Play</button>
 <button type="button" id="t-next">Next ▶</button>
-<span class="tstep" id="t-step" aria-live="polite">Step 1 of 7</span>
+<span class="tstep" id="t-step" aria-live="polite">Step 1 of 8</span>
 </div>
 <h4 class="ttitle" id="t-title"></h4>
 <p class="ttext" id="t-text"></p>
 <div class="gauges" id="t-gauges"></div>
 <div class="legend tkey" id="t-key" hidden><span><i class="k4"></i>has weights, rounded to 4 bits</span><span><i class="k8"></i>has weights, rounded to 8 bits</span><span><i class="km"></i>just math, nothing to round</span></div>
 <div class="archbox tour-svg" id="t-svg" tabindex="-1"></div>
-<p class="cap">HumanEval (coding) and GSM8K (math) are tests, explained in section 6: higher is better. Speeds and scores come from my RESULTS.md and test runs (64 steps, 3 seeds); the scores for the original model are the lab's published ones.</p>
+<p class="cap">HumanEval (coding) and GSM8K (math) are tests, explained in section 6: higher is better. Speeds are from the RTX 4060 (64 steps, 3 seeds), scores from 8 seeds; the scores for the original model are the lab's published ones.</p>
 </div>
 </section>
 
@@ -383,8 +393,8 @@
 <details>
 <summary>For experts: how I keep the tests fair</summary>
 <ul>
-<li>HumanEval-164 and GSM8K-200, each with 3 seeds (1973, 1974, 1975), compared to my own earlier runs first and the lab's numbers second.</li>
-<li>Config differences are paired per problem: bootstrap 95% CI and sign test. No config differs from plain GPTQ beyond seed spread.</li>
+<li>HumanEval-164 and GSM8K-200, plus MBPP-200 and SVAMP-200, each with 8 seeds (1973 to 1980).</li>
+<li>Config differences are paired per problem: bootstrap 95% CI and sign test.</li>
 <li>Seed noise is large (about ±2.3 pt on GSM8K-200), so a single run never gates anything.</li>
 <li>HumanEval code runs in a sandbox: <code>python -I</code>, empty env, temp cwd, rlimits, own session, no network namespace where available.</li>
 <li>The laptop's GPU is shared, so all GPU jobs run under a <code>flock</code> lock and never overlap.</li>
@@ -394,14 +404,14 @@
 
 <details>
 <summary>For experts: the remaining HumanEval gap</summary>
-<p>Most of this study was done with the earlier per-token W4A8 build. HumanEval sits 1 to 4 points under the lab number for every config. The original bf16 model does too in my setup, so W4 quantization doesn't explain the gap. What I checked:</p>
+<p>HumanEval sits 1.5 points under the lab's number. The original bf16 model is also under it in my setup, so W4 quantization doesn't explain the gap. What I checked:</p>
 <ul>
-<li>I ran the original bf16 model on the same 164 problems and 3 seeds, on an NVIDIA L4. It scores 68.9. With the same scorer, the current default scores 68.7 (−0.20 points [−3.86, 3.25], p=0.54) and the earlier build 69.7 (+0.81 [−2.24, 3.86], p=1.0): no measurable loss from 4-bit. An earlier run of the original scored 66.7; the two runs differ by no more than noise.</li>
-<li>Garbled code, such as <code>range(1 1)</code>, shows up in both: 8 of 492 replies are not valid Python for bf16, 5 of 492 for the default engine.</li>
+<li>I ran the original bf16 model on the same 164 problems and 3 seeds, on an NVIDIA L4. It scores 68.9. On the same seeds the engine scores 68.9 too (0.0 points [−3.66, 3.46], p=1.0): no measurable loss from 4-bit. An earlier run of the original scored 66.7; the two runs differ by no more than noise.</li>
+<li>Garbled code, such as <code>range(1 1)</code>, shows up in both the engine and the original.</li>
 <li>The lab doesn't publish its prompt, code extraction or problem count. I read my sampler against <code>generation_flung.py</code> and found no difference.</li>
-<li>Of 150 failures in 492 (earlier W4A8 build), 133 are plain wrong logic. A few are an unpaired code fence, which I fixed in the extraction; that accounts for 0.2 to 0.6 pt.</li>
+<li>In an audit of 150 failures, 133 were plain wrong logic. A few are an unpaired code fence, which I fixed in the extraction; that accounts for 0.2 to 0.6 pt.</li>
 <li>Two other prompts I tried (bare stub, EvalPlus-style) scored lower than mine.</li>
-<li>What remains is 2.0 pt for the current default (68.70 vs 70.7), 1.0 pt for the earlier W4A8 build (69.72) and 1.6 pt for W8. For scale, the standard error of a difference between two 3-seed means is about 1.0 pt.</li>
+<li>What remains is 1.5 pt for the default (69.2 over 8 seeds, against 70.7). For scale, the standard error of a difference between two 3-seed means is about 1.0 pt.</li>
 </ul>
 </details>
 </section>
@@ -410,42 +420,42 @@
 <section id="results">
 <span class="eyebrow">6 · Measurements</span>
 <h2>Results</h2>
-<p class="lede">Does the squeezed model still give good answers? I gave it two well-known exams. In short: <b>I found no measurable loss on either one.</b></p>
+<p class="lede">Does the squeezed model still give good answers? I gave it well-known exams in math and coding. In short: <b>I found no measurable loss against the original model.</b></p>
 
 <div class="card" id="exams">
 <h3>The two exams, and how to read the charts</h3>
 <div class="tw"><table>
 <tr><th>exam</th><th>what it asks</th><th>my default engine</th><th>the lab's original</th></tr>
-<tr><td><b>GSM8K</b></td><td>School math word problems. I use 200.</td><td><b>88.3%</b>, about 177 of 200 right</td><td>87.9%</td></tr>
-<tr><td><b>HumanEval</b></td><td>164 small Python tasks. The code has to pass hidden tests.</td><td><b>68.7%</b>, about 113 of 164 right</td><td>70.7% (68.9% when I ran it myself)</td></tr>
+<tr><td><b>GSM8K</b></td><td>School math word problems. I use 200.</td><td><b>89.2%</b>, about 178 of 200 right</td><td>87.9%</td></tr>
+<tr><td><b>HumanEval</b></td><td>164 small Python tasks. The code has to pass hidden tests.</td><td><b>69.2%</b>, about 113 of 164 right</td><td>70.7% (68.9% when I ran it myself)</td></tr>
 </table></div>
 <ul class="dul">
-<li><b>Why several dots?</b> The model starts from random noise, so each run is a little different, like the same student taking the exam on different days. A <b>seed</b> picks the noise. I run 3 seeds: each small dot is one run, and the big dot is the average.</li>
+<li><b>Why several dots?</b> The model starts from random noise, so each run is a little different, like the same student taking the exam on different days. A <b>seed</b> picks the noise. I run 8 seeds: each small dot is one run, and the big dot is the average.</li>
 <li><b>The red line</b> is the score published by the lab that made the model.</li>
-<li><b>Small gaps mean nothing.</b> With only 3 runs, a point or two can be pure luck. So I also compare rows question by question (all except the 32-step one), and none is clearly better or worse than the plain 4-bit version (W4A16).</li>
-<li><b>The rows:</b> "W4A8 (default)" is what you get. "W4A16" is the same 4-bit model with 16-bit activations. The others are experiments that change its stop rule, its step limit, or the bits of some parts.</li>
+<li><b>Small gaps mean nothing.</b> A point or two can be pure luck. So I also compare the rows question by question, and none is clearly better or worse than the default.</li>
+<li><b>The rows</b> are three ways to shrink the same model. The <a href="#versions">table below</a> explains them. "The original model" is the full-size one, run by me with 3 seeds.</li>
 </ul>
 </div>
 
 <div class="card">
 <h3>Math exam: GSM8K, % correct</h3>
 <div class="chart" id="c-gsm"></div>
-<div class="key"><span><i class="l"></i>lab 64 steps + ES: 87.9</span><span><i class="l d"></i>lab 32 steps + ES: 88.5</span><span><i class="dm"></i>3-seed mean</span><span><i class="ds"></i>one seed</span></div>
-<p class="cap">The axis runs from 86 to 92, not from zero, so differences look larger than they are. The W8 trunk was not run on GSM8K. Every 3-run average is above the lab's 64-step number. The default is 1.2 points below W4A16 here, but the question-by-question check says that can easily be luck (p = 0.55). ES = early stopping.</p>
+<div class="key"><span><i class="l"></i>the lab's score: 87.9</span><span><i class="dm"></i>average</span><span><i class="ds"></i>one seed</span></div>
+<p class="cap">The axis runs from 84 to 92, not from zero, so differences look larger than they are. I have not run the original model on GSM8K.</p>
 </div>
 
 <div class="card">
 <h3>Coding exam: HumanEval, % correct</h3>
 <div class="chart" id="c-he"></div>
-<div class="key"><span><i class="l"></i>lab 64 steps + ES: 70.7</span><span><i class="l d"></i>lab 32 steps + ES: 70.3</span><span><i class="dm"></i>3-seed mean</span><span><i class="ds"></i>one seed</span></div>
-<p class="cap">The axis runs from 62 to 72. Every row is about 2 to 4 points under the lab's number, <b>and so is the original model when I run it myself</b>. So the gap doesn't come from shrinking the model. The last row and the default row use the current scoring script.</p>
+<div class="key"><span><i class="l"></i>the lab's score: 70.7</span><span><i class="dm"></i>average</span><span><i class="ds"></i>one seed</span></div>
+<p class="cap">The axis runs from 62 to 72. Every row is under the lab's number, <b>and so is the original model when I run it myself</b>. So the default's gap doesn't come from shrinking the model.</p>
 </div>
 
 <div class="card">
 <h3>Speed: tokens per second</h3>
 <div class="chart" id="c-tps"></div>
 <div class="key"><span><i class="sw" style="background:var(--teal)"></i>GSM8K</span><span><i class="sw" style="background:var(--amber)"></i>HumanEval</span></div>
-<p class="cap">Longer bars are better. Speed depends on the question: the sooner the words settle, the fewer steps it takes. So I average over many questions. For the curious: reply tokens divided by total time, including reading the prompt.</p>
+<p class="cap">Longer bars are better. Speed depends on the question: the sooner the words settle, the fewer steps it takes. So I average over many questions. Measured on an NVIDIA L4, 5 seeds; on the RTX 4060 the default reaches 134 (GSM8K) and 181 (HumanEval). For the curious: reply tokens divided by total time, including reading the prompt.</p>
 </div>
 
 <div class="card" id="versions">
@@ -462,9 +472,8 @@
 <tr><td>SVAMP (math)</td><td>85.4%</td><td>85.8%</td><td><b>87.8%</b></td></tr>
 <tr><td>All 764 questions</td><td>78.3%</td><td>77.5%</td><td>77.6%</td></tr>
 <tr><td>Compared to v1</td><td>–</td><td>−0.8 points (−2.0 to +0.5)</td><td>−0.6 points (−2.2 to +0.9)</td></tr>
-<tr><td>Faster engine compared to the earlier one</td><td>+0.1 points (−0.3 to +0.6)</td><td>−0.4 points (−0.9 to +0.1)</td><td>−0.1 points (−0.8 to +0.7)</td></tr>
-<tr><td>Time per forward pass, RTX 4060</td><td>36.9 → <b>33.3 ms</b></td><td>not measured (same format as v1)</td><td>40.7 → <b>27.9 ms</b></td></tr>
-<tr><td>Time per forward pass, L4</td><td>28.1 → <b>25.0 ms</b></td><td>28.8 → <b>25.5 ms</b></td><td>34.0 → <b>24.5 ms</b></td></tr>
+<tr><td>Time per forward pass, RTX 4060</td><td>33.3 ms</td><td>not measured (same format as v1)</td><td><b>27.9 ms</b></td></tr>
+<tr><td>Time per forward pass, L4</td><td>25.0 ms</td><td>25.5 ms</td><td><b>24.5 ms</b></td></tr>
 <tr><td>Speed on an L4, HumanEval / GSM8K</td><td>231 / 170 tok/s</td><td>233 / 176 tok/s</td><td>216 / 169 tok/s</td></tr>
 <tr><td>Speed on an L4, MBPP / SVAMP</td><td>147 / 144 tok/s</td><td>146 / 143 tok/s</td><td>117 / 142 tok/s</td></tr>
 <tr><td>GPU memory</td><td>7040 MB</td><td>7040 MB</td><td>7709 MB</td></tr>
@@ -473,31 +482,24 @@
 </table></div>
 <ul class="dul">
 <li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>
-<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average. In the earlier engine it was slower, because the correction was extra work. The <a href="#faster">faster engine</a> does that work inside the other steps, so each pass is now the quickest on the RTX 4060 and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ still gets fewer. It needs about 0.7 GB more memory.</li>
+<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average. The correction is extra work, so the engine does it <a href="#faster">inside the other steps</a>. Each pass is the quickest of the three on the RTX 4060, and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ gets fewer. It needs about 0.7 GB more memory.</li>
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
-<li><b>Did the faster engine cost quality?</b> Not measurably. After the first 3 seeds all three sets scored slightly lower. So I ran 5 new seeds with each set, on the old and the new engine: 22,920 answers. v1 and SVDQ scored 0.4 points <i>higher</i> there, and v2 0.4 lower. All of that is within luck.</li>
 </ul>
-<p class="cap">Exam scores: the faster engine, 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. Times are old → new engine. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#faster-engine">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+<p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
 </div>
 
 <details>
-<summary>For experts: full results table (per-seed numbers, paired CIs, VRAM)</summary>
-<p>GSM8K-200 and HumanEval-164, seeds 1973/1974/1975, 64 steps unless noted. "Paired" is the per-problem difference vs plain GPTQ s64: bootstrap 95% CI and sign test p. If the range in brackets includes 0, or p is large, there is no evidence of a real difference.</p>
+<summary>For experts: every seed, and the paired comparison</summary>
+<p>64 steps, seeds 1973 to 1980 in order. "Minus v1" is the per-problem difference over all 764 problems: bootstrap 95% CI and sign test p. If the range in brackets includes 0, or p is large, there is no evidence of a real difference.</p>
 <div class="tw"><table>
-<tr><th>config</th><th>GSM8K</th><th>HumanEval</th><th>paired HE vs gptq</th><th>fwd/blk GSM8K / HE</th><th>tok/s GSM8K / HE</th><th>peak MB</th></tr>
-<tr><td>gptq s64 (W4A16)</td><td>89.50 (89.5/89.5/89.5)</td><td>68.09 (68.9/66.46/68.9)</td><td>n/a</td><td>21.6 / 16.95</td><td>73.1 / 104.1</td><td>6976</td></tr>
-<tr><td>W4A8 per-group (default)</td><td>88.33 (88.0/88.5/88.5)</td><td>68.70 (67.68/67.68/70.73)</td><td>+0.61 [−1.83, 3.25] p=1.0</td><td>21.5 / 16.88</td><td>115.0 / 159.6</td><td>6978</td></tr>
-<tr><td>W4A8 per-token (earlier default)</td><td>88.67 (89.0/87.0/90.0)</td><td>69.51 (68.9/68.9/70.73)</td><td>+1.42 [−0.81, 3.86] p=0.66</td><td>22.6 / 17.43</td><td>103.7 / 147.8</td><td>6978</td></tr>
-<tr><td>gptq, stable-stop 6</td><td>89.50 (90.0/89.0/89.5)</td><td>68.29 (71.34/66.46/67.07)</td><td>+0.20 [−1.63, 2.03] p=1.0</td><td>26.14 / 19.99</td><td>63.1 / 84.5</td><td>6976</td></tr>
-<tr><td>gptq s32</td><td>89.50 (89.5/90.0/89.0)</td><td>66.66 (64.63/67.68/67.68)</td><td>not paired (steps differ)</td><td>17.23 / 13.13</td><td>88.4 / 123.4</td><td>6930</td></tr>
-<tr><td>W8 qkv+proj, fp8 KV</td><td>89.83 (88.0/91.0/90.5)</td><td>66.87 (68.29/67.07/65.24)</td><td>−1.22 [−4.67, 2.24] p=0.86</td><td>21.72 / 17.42</td><td>74.3 / 99.6</td><td>6807</td></tr>
-<tr><td>W8 proj + down 18-33, fp8 KV</td><td>89.67 (87.5/90.5/91.0)</td><td>68.09 (68.9/65.85/69.51)</td><td>0.00 [−2.64, 2.64] p=1.0</td><td>21.44 / 17.13</td><td>77.4 / 100.7</td><td>6427</td></tr>
-<tr><td>W8 trunk, fp8 KV, ctx 1024</td><td>not run</td><td>68.90 (69.51/67.68/69.51)</td><td>+0.81 [−3.05, 4.88] p=0.73</td><td>n/a / 15.63</td><td>n/a / 106.9</td><td>7803</td></tr>
-<tr><td>original bf16, my setup (current scorer)</td><td>not run</td><td>68.90 (68.9/69.51/68.29)</td><td>not paired vs gptq; W4A8 per-group vs bf16: −0.20 [−3.86, 3.25] p=0.54</td><td>n/a / 15.12</td><td>n/a</td><td>n/a</td></tr>
-<tr><td><b>lab (bf16), 64+ES / 32+ES</b></td><td><b>87.9 / 88.5</b></td><td><b>70.7 / 70.3</b></td><td></td><td></td><td></td><td></td></tr>
+<tr><th>weights</th><th>HumanEval</th><th>GSM8K</th><th>MBPP</th><th>SVAMP</th><th>minus v1</th></tr>
+<tr><td>GPTQ v1 (default)</td><td><b>69.21</b> (67.7 67.7 71.3 69.5 71.3 69.5 69.5 67.1)</td><td><b>89.19</b> (87.5 89.5 90.5 89.0 90.5 88.5 88.0 90.0)</td><td><b>67.69</b> (67.0 67.5 68.5 67.0 68.5 68.0 67.0 68.0)</td><td><b>85.38</b> (85.5 84.5 84.5 85.5 87.0 85.5 85.5 85.0)</td><td>–</td></tr>
+<tr><td>GPTQ v2</td><td><b>66.46</b> (63.4 66.5 70.1 64.6 68.3 64.6 66.5 67.7)</td><td><b>88.88</b> (88.5 89.5 88.0 90.5 88.5 89.0 90.0 87.0)</td><td><b>66.88</b> (67.5 68.0 63.0 67.0 67.0 68.0 66.0 68.5)</td><td><b>85.81</b> (86.0 85.5 85.0 86.5 87.0 85.0 86.5 85.0)</td><td>−0.77 [−2.01, 0.49] p=0.42</td></tr>
+<tr><td>SVDQ</td><td><b>65.40</b> (64.6 68.3 63.4 67.1 66.5 64.6 65.9 62.8)</td><td><b>88.62</b> (88.5 90.0 86.0 88.5 88.5 89.5 89.0 89.0)</td><td><b>66.56</b> (65.0 66.5 66.0 66.5 66.5 66.0 69.0 67.0)</td><td><b>87.75</b> (89.5 87.5 87.0 87.0 88.0 88.0 87.0 88.0)</td><td>−0.64 [−2.18, 0.90] p=0.35</td></tr>
+<tr><td>original bf16, my setup, 3 seeds</td><td><b>68.90</b> (68.9 69.5 68.3)</td><td>not run</td><td>not run</td><td>not run</td><td>engine minus bf16 on HumanEval, same seeds: 0.0 [−3.66, 3.46] p=1.0</td></tr>
+<tr><td><b>lab (bf16), 64 steps + early stop</b></td><td><b>70.7</b></td><td><b>87.9</b></td><td></td><td></td><td></td></tr>
 </table></div>
-<p>The plain gptq rows were measured with fp16 activations; the default is now W4A8. On GSM8K, W4A8 per-group vs gptq is −1.17 [−3.33, 0.67], p=0.55.</p>
-<p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 per-group (default) 98.54% / 97.49%, W4A8 per-token (earlier) 98.47% / 96.82%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with W4A8 and with fp8 KV.</p>
+<p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 (default) 98.54% / 97.49%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with 16-bit activations and with fp8 KV.</p>
 </details>
 
 <details>
@@ -570,7 +572,7 @@ python tools/flung "..." --no-a8                         # 16-bit activations: s
 <h2>Limitations and what's not done</h2>
 <ul>
 <li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). GPTQ v2 and the original model were measured only on an NVIDIA L4. Nothing else is tested.</li>
-<li><b>The coding score is 2 points under the lab's</b> (68.9 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
+<li><b>The coding score is 1.5 points under the lab's</b> (69.2 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
 <li><b>Sometimes it writes broken code</b>, such as <code>range(1 1)</code>. The original model does this too, and I see no sign that 4-bit makes it worse.</li>
 <li><b>It won't copy the original word for word.</b> Tiny rounding differences add up, so left to run on its own it can phrase an answer differently. The 8-bit version stays closer for longer.</li>
 <li><b>Speed varies</b> from question to question, because some blocks settle sooner than others.</li>
@@ -609,7 +611,7 @@ python tools/flung "..." --no-a8                         # 16-bit activations: s
 <div><dt>Calibration</dt><dd>Running sample prompts through the model to decide how to round its weights. Nothing is trained.</dd></div>
 <div><dt>VRAM</dt><dd>The GPU's own memory. 8 GB on the NVIDIA RTX 4060.</dd></div>
 <div><dt>tok/s</dt><dd>Reply tokens generated per second.</dd></div>
-<div><dt>Seed</dt><dd>Starting value of the random noise. Different seeds give different replies, so I average 3.</dd></div>
+<div><dt>Seed</dt><dd>Starting value of the random noise. Different seeds give different replies, so I average several.</dd></div>
 <div><dt>Golden tensors</dt><dd>Recorded numbers from the trusted reference, used as the answer key.</dd></div>
 <div><dt>GSM8K</dt><dd>An exam of school math word problems.</dd></div>
 <div><dt>HumanEval</dt><dd>An exam of 164 small Python tasks. The score is the share solved on the first try ("pass@1").</dd></div>

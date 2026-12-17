@@ -8,12 +8,12 @@ Ready-to-use engine files (no conversion needed): <https://huggingface.co/Electr
 
 ## Headline numbers
 
-NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, 3 seeds, default W4A8 engine. Full tables are in [RESULTS.md](RESULTS.md) and [eval/README.md](eval/README.md).
+NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, default W4A8 engine. Scores: 8 seeds; speeds: 3 seeds. Full tables are in [RESULTS.md](RESULTS.md) and [eval/README.md](eval/README.md).
 
 | | Engine | Original bf16, run by me | Original bf16, lab's number |
 |---|---|---|---|
 | GSM8K (200 problems) | 89.2 | not run | 87.9 |
-| HumanEval (164 problems) | 68.9 | 68.9 | 70.7 |
+| HumanEval (164 problems) | 69.2 | 68.9 | 70.7 |
 | Speed, GSM8K / HumanEval prompts | 134 / 181 tok/s | n/a | n/a |
 | Peak VRAM during eval | 6981 MB | does not fit in 8 GB | n/a |
 | Context | ~4.7k tokens (fp16 KV), ~9.8k (`--kv-fp8`) | n/a | n/a |
@@ -21,7 +21,7 @@ NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, 3 seeds, default W4A8 engine. 
 
 The context figures are interpolated under a 7.3 GB budget, not measured. Longer prompts fit, but past ~4k tokens the model itself stops using early text well: a fact hidden near the start of an 8k prompt is missed, while one near the end is found. The original bf16 model fails the same prompts, so this is a model limit, not the quantization (details in [RESULTS.md](RESULTS.md#recall-quality-past-4k-tokens)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
 
-I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4, and the engine also scores 68.9 with the same scorer. The difference is within noise, so I see no measurable quality loss from the 4-bit weights ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
+I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4, and the engine scores 68.9 on the same seeds too (0.0 points, 95% CI -3.7 to +3.5), so I see no measurable quality loss from the 4-bit weights ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
 
 ## Requirements
 
@@ -118,7 +118,7 @@ Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have 
 | Speed on an L4, MBPP / SVAMP | 147 / 144 tok/s | 146 / 143 tok/s | 117 / 142 tok/s |
 | VRAM on an L4 | 7040 MB | 7040 MB | 7709 MB |
 
-The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. v2 itself was not run on the RTX 4060. Scores: 64 steps, 8 seeds, 6,112 answers per set. Details: [RESULTS.md](RESULTS.md#faster-engine).
+The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. v2 itself was not run on the RTX 4060. Scores: 64 steps, 8 seeds, 6,112 answers per set. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
 
 To use v2 or SVDQ, download the engine file. You also need the tokenizer from Option A above:
 
@@ -158,7 +158,8 @@ python tools/convert.py models/flung-8b out/flung8b_svdq.eng --svdq golden/quant
 ## How it works
 
 - **4-bit trunk.** Trunk weights are W4 with group size 128 (GPTQ), the head and input projection are W8. This is what takes 18 GB down to 4.61 GB.
-- **Int8 activations (W4A8).** All four trunk linears (qkv, proj, mlp0, mlp2) run int8 activations on int8 tensor cores, with one scale per token and per group of 128 inputs, so outlier channels only affect their own group. A forward takes about 1/3 less time than with fp16 activations, with task scores within noise.
+- **Int8 activations (W4A8).** All four trunk linears (qkv, proj, mlp0, mlp2) run int8 activations on int8 tensor cores, with one scale per token and per group of 128 inputs, so outlier channels only affect their own group. These GEMMs take about half the time they need with fp16 activations. The output head runs on int8 tensor cores too.
+- **Less memory traffic.** A block is only 128 tokens, so reading the weights is a large part of a forward. The output head notes the best score of every 128 vocabulary entries, and the sampler opens only the chunks it needs. For SVDQ, weights go from memory straight to registers, and the low-rank branch, quantizing, LN and SwiGLU are merged into the GEMMs. The full list is in [RESULTS.md](RESULTS.md#how-the-engine-is-made-fast).
 - **Precomputed modulation.** The time-conditioning tables are computed once per (steps, step) at conversion time and stored in the engine file.
 - **Pre-normalized fp16 embedding**, stored in the file.
 - **fp8 KV cache** (optional) to stretch context, since the KV cache is what limits it on 8 GB.
@@ -198,7 +199,7 @@ Test scripts pass extra args to `flung_engine`, so they run W4A8 unless given `-
 ## Limitations
 
 - Built and tuned on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. It also runs on an NVIDIA L4 (sm_89, CUDA 13.0), where the weight versions were compared. Nothing else is tested.
-- HumanEval is about 2 pt under the lab number for W4A8 (3-seed mean, within seed noise of the earlier per-token version). The original bf16 model is also under it in my setup (68.9 vs 70.7), so quantization does not explain the gap. The lab's exact prompt and extraction are not published, so I could not close it.
+- HumanEval is 1.5 pt under the lab number (69.2 vs 70.7, 8 seeds). The original bf16 model is also under it in my setup (68.9 vs 70.7), so quantization does not explain the gap. The lab's exact prompt and extraction are not published, so I could not close it.
 - W4 free-run trajectories diverge from bf16 earlier than a W8 trunk does, and throughput swings with when the stable-stop rule fires.
 - Some HumanEval failures are garbled code (for example `range(1 1)`). The original bf16 model does this too.
 
