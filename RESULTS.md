@@ -175,18 +175,32 @@ L4 (`l4_fast_gptq_v2`). The two GPUs give the same replies: 800 of 800 for SVDQ 
 | GPTQ v1 | 68.90 (67.68/67.68/71.34) | 89.17 (87.5/89.5/90.5) | 67.67 (67.0/67.5/68.5) | 84.83 (85.5/84.5/84.5) | -0.22 [-1.0, 0.52] p=1.0 |
 | GPTQ v2 | 66.66 (63.41/66.46/70.12) | 88.67 (88.5/89.5/88.0) | 66.17 (67.5/68.0/63.0) | 85.50 (86.0/85.5/85.0) | -0.39 [-1.31, 0.52] p=0.21 |
 
-- No set shows a measurable loss, but all three moved down. Averaged over the three, the change is -0.49 [-1.08, 0.07]: just inside noise, so a
-  loss of about half a point was possible. The int8 output head is the main approximation all three share, so I tested it on fresh seeds.
-- GPTQ v1, old against new engine, seeds 1976-1980 on an L4 (`l4_head_old`, `l4_head_new`). For v1 the two differ only in the head, the sampler
-  (same result up to rounding) and rounding-level kernel changes. The rule, set before the run: go back to the fp16 head if the range is below 0.
+- No set shows a measurable loss, but all three moved down, together -0.49 [-1.08, 0.07]. So I ran all three again, old and new engine, on 5 fresh
+  seeds (1976-1980) on an L4. Tags: v1 `l4_head_old`, `l4_head_new`; v2 `l4_5s_gptq_v2_*`; SVDQ `l4_5s_svdq_*`.
 
-  | | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems, new minus old |
-  |---|---|---|---|---|---|
-  | old | 68.66 | 88.70 | 67.70 | 85.40 | |
-  | new | 69.39 | 89.20 | 67.70 | 85.70 | +0.37 [-0.18, 0.94] p=0.32 |
+  | | engine | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems, new minus old |
+  |---|---|---|---|---|---|---|
+  | GPTQ v1 | old | 68.66 | 88.70 | 67.70 | 85.40 | |
+  | | new | 69.39 | 89.20 | 67.70 | 85.70 | +0.37 [-0.18, 0.94] p=0.32 |
+  | GPTQ v2 | old | 67.44 | 89.40 | 66.80 | 86.70 | |
+  | | new | 66.34 | 89.00 | 67.30 | 86.00 | -0.39 [-1.02, 0.21] p=0.35 |
+  | SVDQ | old | 64.87 | 88.10 | 66.10 | 88.10 | |
+  | | new | 65.36 | 88.90 | 67.00 | 87.60 | +0.42 [-0.52, 1.36] p=0.14 |
 
-  So the head stays. This does not cover the kernels only SVDQ uses; for those there are the SVDQ row above and the next check.
-- So I also compared SVDQ per step on the bf16 reference's own inputs (8 golden runs of 4 prompts, 187 steps). Argmax agreement with bf16: old
+  The drop did not repeat for v1 and SVDQ. The rule for v1, set before its run, was to go back to the fp16 head if the range is below 0, so the int8
+  head stays. v2 runs the same code as v1, so its -0.39 is probably noise too. Old and new seeds together (8): v1 +0.15 [-0.33, 0.64],
+  v2 -0.39 [-0.87, 0.07], SVDQ -0.07 [-0.83, 0.72].
+- The three sets on the new engine, all 8 seeds (1973-1980), 6,112 answers each. tok/s: seeds 1976-1980 on the L4.
+
+  | | HumanEval | GSM8K | MBPP | SVAMP | all 764 | minus v1 | tok/s HE / GSM8K / MBPP / SVAMP | peak VRAM |
+  |---|---|---|---|---|---|---|---|---|
+  | GPTQ v1 | 69.21 | 89.19 | 67.69 | 85.38 | 78.27 | | 231 / 170 / 147 / 144 | 7040 MB |
+  | GPTQ v2 | 66.46 | 88.88 | 66.88 | 85.81 | 77.50 | -0.77 [-2.01, 0.49] p=0.42 | 233 / 176 / 146 / 143 | 7040 MB |
+  | SVDQ | 65.40 | 88.62 | 66.56 | 87.75 | 77.63 | -0.64 [-2.18, 0.90] p=0.35 | 216 / 169 / 117 / 142 | 7709 MB |
+
+  No set is measurably better overall. The largest single gaps are SVDQ minus v1 on HumanEval, -3.81 [-7.77, 0.23], and on SVAMP, +2.38 [-0.06, 5.06].
+  An answer takes about the same time with all three on the L4 (0.77-0.79 s on average): SVDQ's lower tok/s on MBPP comes from shorter replies.
+- I also compared SVDQ per step on the bf16 reference's own inputs (8 golden runs of 4 prompts, 187 steps). Argmax agreement with bf16: old
   93.18%, new 93.15%, difference -0.03 [-0.33, 0.26]. Relative x0 error: 0.217 old, 0.210 new. The int8 head alone changes agreement by -0.02 [-0.06, 0.03].
 
 What [Nunchaku](https://github.com/nunchaku-ai/nunchaku) does that carried over: data stored in tensor-core register order, the low-rank

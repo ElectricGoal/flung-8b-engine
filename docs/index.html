@@ -456,15 +456,18 @@
 <tr><td><b>Sample prompts</b> used to choose the rounding</td><td>6: two chat, two code, two math. The math ones are GSM8K <i>training</i> questions</td><td>256: 128 general, 64 math, 64 code. None from an exam used here</td><td>the same 256</td></tr>
 <tr><td><b>Weights</b></td><td>4-bit</td><td>4-bit</td><td>4-bit, plus a small 16-bit correction</td></tr>
 <tr><td><b>Activations</b></td><td>8-bit</td><td>8-bit</td><td>4-bit</td></tr>
-<tr><td>HumanEval (code)</td><td><b>68.7%</b></td><td>65.9%</td><td>65.2%</td></tr>
-<tr><td>GSM8K (math)</td><td>88.3%</td><td>89.3%</td><td><b>89.5%</b></td></tr>
-<tr><td>MBPP (code)</td><td><b>68.3%</b></td><td>67.0%</td><td>67.2%</td></tr>
-<tr><td>SVAMP (math)</td><td>86.0%</td><td>86.2%</td><td><b>88.8%</b></td></tr>
-<tr><td>All 764 questions, compared to v1</td><td>–</td><td>−0.7 points (−2.2 to +0.8)</td><td>0.0 points (−1.7 to +1.7)</td></tr>
-<tr><td>Same comparison, faster engine minus earlier engine</td><td>−0.2 points (−1.0 to +0.5)</td><td>−0.4 points (−1.3 to +0.5)</td><td>−0.9 points (−2.0 to +0.2)</td></tr>
+<tr><td>HumanEval (code)</td><td><b>69.2%</b></td><td>66.5%</td><td>65.4%</td></tr>
+<tr><td>GSM8K (math)</td><td><b>89.2%</b></td><td>88.9%</td><td>88.6%</td></tr>
+<tr><td>MBPP (code)</td><td><b>67.7%</b></td><td>66.9%</td><td>66.6%</td></tr>
+<tr><td>SVAMP (math)</td><td>85.4%</td><td>85.8%</td><td><b>87.8%</b></td></tr>
+<tr><td>All 764 questions</td><td>78.3%</td><td>77.5%</td><td>77.6%</td></tr>
+<tr><td>Compared to v1</td><td>–</td><td>−0.8 points (−2.0 to +0.5)</td><td>−0.6 points (−2.2 to +0.9)</td></tr>
+<tr><td>Faster engine compared to the earlier one</td><td>+0.1 points (−0.3 to +0.6)</td><td>−0.4 points (−0.9 to +0.1)</td><td>−0.1 points (−0.8 to +0.7)</td></tr>
 <tr><td>Time per forward pass, RTX 4060</td><td>36.9 → <b>33.3 ms</b></td><td>not measured (same format as v1)</td><td>40.7 → <b>27.9 ms</b></td></tr>
 <tr><td>Time per forward pass, L4</td><td>28.1 → <b>25.0 ms</b></td><td>28.8 → <b>25.5 ms</b></td><td>34.0 → <b>24.5 ms</b></td></tr>
-<tr><td>GPU memory</td><td>7038 MB</td><td>7038 MB</td><td>7724 MB</td></tr>
+<tr><td>Speed on an L4, HumanEval / GSM8K</td><td>231 / 170 tok/s</td><td>233 / 176 tok/s</td><td>216 / 169 tok/s</td></tr>
+<tr><td>Speed on an L4, MBPP / SVAMP</td><td>147 / 144 tok/s</td><td>146 / 143 tok/s</td><td>117 / 142 tok/s</td></tr>
+<tr><td>GPU memory</td><td>7040 MB</td><td>7040 MB</td><td>7709 MB</td></tr>
 <tr><td>Ready to run</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq_v2.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_svdq.eng">5.28 GB file</a></td></tr>
 <tr><td>Weights only</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq">gptq/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq_v2">gptq_v2/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/svdq">svdq/</a></td></tr>
 </table></div>
@@ -472,9 +475,9 @@
 <li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>
 <li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average. In the earlier engine it was slower, because the correction was extra work. The <a href="#faster">faster engine</a> does that work inside the other steps, so each pass is now the quickest on the RTX 4060 and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ still gets fewer. It needs about 0.7 GB more memory.</li>
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
-<li><b>Did the faster engine cost quality?</b> Not measurably. At first all three sets scored slightly lower: −0.5 points taken together (−1.1 to +0.1). The main suspect was the new output head, which all three share. So I ran v1 on 5 new seeds with the old and the new engine, 3,820 answers each. The new one scored 0.4 points <i>higher</i> (−0.2 to +0.9), so the head is not the cause. SVDQ also has changes of its own, and for those a small loss is still possible. In a step-by-step check on identical inputs, SVDQ picked the same words as the original model as often as before: 93.2%.</li>
+<li><b>Did the faster engine cost quality?</b> Not measurably. After the first 3 seeds all three sets scored slightly lower. So I ran 5 new seeds with each set, on the old and the new engine: 22,920 answers. v1 and SVDQ scored 0.4 points <i>higher</i> there, and v2 0.4 lower. All of that is within luck.</li>
 </ul>
-<p class="cap">Exam scores: earlier engine on an NVIDIA L4, 64 steps, 3 seeds; 164 HumanEval questions, 200 of each other exam. The faster engine scores 66.7, 88.7, 66.2 and 85.5 with v2, and 65.4, 88.2, 65.8 and 88.0 with SVDQ (same order as the table). Times are old → new engine. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+<p class="cap">Exam scores: the faster engine, 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. Times are old → new engine. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#faster-engine">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
 </div>
 
 <details>
