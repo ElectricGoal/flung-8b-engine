@@ -235,7 +235,7 @@ footer .wrap{max-width:none;background:var(--bg);border:1px solid var(--line);pa
 [data-look=paper] code{background:#f2f2f2;border:0;border-radius:3px}
 [data-look=paper] pre{background:#f5f5f5;border:0;border-radius:6px;box-shadow:none}
 [data-look=paper] pre code{background:none}
-/* nav: a plain link row at the top; right padding keeps clear of the toggle */
+/* nav: a column right of the text (rule below); under 1000px a link row at the top, its right padding keeps clear of the toggle */
 [data-look=paper] .top{position:static;background:none;border:0;border-bottom:1px solid #eee}
 [data-look=paper] .top .wrap{max-width:960px;margin:0 auto;padding:.55rem 130px .55rem 16px;gap:.2rem 1.1rem;min-height:0}
 [data-look=paper] .top b{background:none;box-shadow:none;text-shadow:none;color:var(--ink);font:700 .88rem var(--sans);padding:0;margin:0;border-radius:0;min-height:0}
@@ -292,6 +292,12 @@ footer .wrap{max-width:none;background:var(--bg);border:1px solid var(--line);pa
 [data-look=paper] .pipe>div b,[data-look=paper] .gloss dt{color:var(--ink)}
 [data-look=paper] footer .wrap{background:none;border:0;border-top:1px solid #ddd;box-shadow:none;padding:.9rem 0}
 @media (max-width:760px){[data-look=paper] .top{padding-right:110px}[data-look=paper] .top .wrap{padding-right:16px}}
+@media (min-width:1000px){
+  [data-look=paper] body{padding-right:210px}
+  [data-look=paper] .top{position:fixed;top:64px;right:auto;bottom:auto;left:min(50% + 399px,100% - 195px);width:180px;max-height:calc(100vh - 80px);overflow-y:auto;border:0;border-left:1px solid #ddd}
+  [data-look=paper] .top .wrap{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:.35rem;padding:0 0 0 16px}
+  [data-look=paper] .top b{margin-bottom:.25rem}
+}
 
 /* architecture diagram + optimization walkthrough */
 .archbox{overflow-x:auto;background:#fff;border:1px solid var(--field);margin:.6rem 0;-webkit-overflow-scrolling:touch}
