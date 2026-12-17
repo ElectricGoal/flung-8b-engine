@@ -35,13 +35,13 @@ Golden free run: 44 forwards per block.
 - The study puts teacher-forced agreement at 99.56% for the bf16 floor and 95.4-95.8% for W4 RTN/AWQ/GPTQ.
 
 ## Speed
-Graphed ms/forward, stop rule off, fp8 KV, median of 7 runs:
+Graphed ms/forward, stop rule off, fp8 KV. RTX 4060: median of 21 alternating runs on a warm GPU. L4: median of 7.
 
 | | RTX 4060, gsm8k0 | L4, gsm8k0 | L4, humaneval0 |
 |---|---|---|---|
-| GPTQ v1 (default) | 33.3 | 25.0 | 25.3 |
-| GPTQ v2 | not run | 25.5 | 25.6 |
-| SVDQ | 27.9 | 24.5 | 24.7 |
+| GPTQ v1 (default) | 34.5 | 25.0 | 25.3 |
+| GPTQ v2 | 34.4 | 25.5 | 25.6 |
+| SVDQ | 30.4 | 24.5 | 24.7 |
 
 Whole exams, reply tokens per second (prefill included). RTX 4060: seeds 1973-1975. L4: seeds 1976-1980.
 
@@ -56,7 +56,7 @@ Whole exams, reply tokens per second (prefill included). RTX 4060: seeds 1973-19
 - tok/s also depends on how long the replies are and how many forwards they take: SVDQ writes shorter MBPP replies. On the L4 an average answer
   takes 0.77-0.79 s with all three.
 - Under the steady load of the exams the L4 reaches its 72 W limit and the laptop about 80 C; both then lower their clock. Single laptop runs vary by
-  5-10%, so compare alternating runs only.
+  5-10%, so compare alternating runs only. The first runs on a cool laptop are faster: 28.9 ms for v1, 27.2 for SVDQ.
 - Blocks need 17-18 forwards on HumanEval and 21-22 on GSM8K, of at most 64.
 
 Per-op ms per forward on the L4, from `FLUNG_PROFILE=1` (ungraphed):

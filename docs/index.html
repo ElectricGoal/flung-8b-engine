@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612171800">
+<link rel="stylesheet" href="style.css?v=202612172000">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612171800" defer></script>
+<script src="app.js?v=202612172000" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -372,7 +372,7 @@
 <div class="card">
 <h3>The result: time per forward pass</h3>
 <div class="chart" id="newengine"></div>
-<p class="cap">One GSM8K question with the early stop off, middle value of 7 runs. GPTQ v2 has the same format as v1 and has not been run on the RTX 4060.</p>
+<p class="cap">One GSM8K question with the early stop off, middle value of 21 runs on the RTX 4060 and 7 on the L4. GPTQ v2 has the same format as v1, so it takes the same time.</p>
 </div>
 
 <div class="card" id="tour">
@@ -501,7 +501,7 @@
 <tr><td>SVAMP (math)</td><td>85.4%</td><td>85.8%</td><td><b>87.8%</b></td></tr>
 <tr><td>All 764 questions</td><td>78.3%</td><td>77.5%</td><td>77.6%</td></tr>
 <tr><td>Compared to v1</td><td>–</td><td>−0.8 points (−2.0 to +0.5)</td><td>−0.6 points (−2.2 to +0.9)</td></tr>
-<tr><td>Time per forward pass, RTX 4060</td><td>33.3 ms</td><td>not measured (same format as v1)</td><td><b>27.9 ms</b></td></tr>
+<tr><td>Time per forward pass, RTX 4060</td><td>34.5 ms</td><td>34.4 ms</td><td><b>30.4 ms</b></td></tr>
 <tr><td>Time per forward pass, L4</td><td>25.0 ms</td><td>25.5 ms</td><td><b>24.5 ms</b></td></tr>
 <tr><td>Speed on an L4, HumanEval / GSM8K</td><td>231 / 170 tok/s</td><td>233 / 176 tok/s</td><td>216 / 169 tok/s</td></tr>
 <tr><td>Speed on an L4, MBPP / SVAMP</td><td>147 / 144 tok/s</td><td>146 / 143 tok/s</td><td>117 / 142 tok/s</td></tr>
@@ -514,7 +514,7 @@
 <li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it (<a href="#how-svdq">how it works</a>). It matches v1 on average. The correction is extra work, so the engine does it <a href="#faster">inside the other steps</a>. Each pass is the quickest of the three on the RTX 4060, and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ gets fewer. It needs about 0.7 GB more memory.</li>
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
 </ul>
-<p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+<p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. The v2 exams ran on the L4 only. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
 </div>
 
 <details>
@@ -600,7 +600,7 @@ python tools/flung "..." --no-a8                         # 16-bit activations: s
 <span class="eyebrow">9 · Honest edges</span>
 <h2>Limitations and what's not done</h2>
 <ul>
-<li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). GPTQ v2 and the original model were measured only on an NVIDIA L4. Nothing else is tested.</li>
+<li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). The exams for GPTQ v2 and the original model ran only on an NVIDIA L4. Nothing else is tested.</li>
 <li><b>The coding score is 1.5 points under the lab's</b> (69.2 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
 <li><b>Sometimes it writes broken code</b>, such as <code>range(1 1)</code>. The original model does this too, and I see no sign that 4-bit makes it worse.</li>
 <li><b>It won't copy the original word for word.</b> Tiny rounding differences add up, so left to run on its own it can phrase an answer differently. The 8-bit version stays closer for longer.</li>

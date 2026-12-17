@@ -166,7 +166,7 @@
   }
   if ((c = $('newengine'))) {
     barChart(c, [
-      { label: 'GPTQ v1 (default)', vals: [33.3, 25.0] }, { label: 'GPTQ v2', vals: [null, 25.5] }, { label: 'SVDQ', vals: [27.9, 24.5] }
+      { label: 'GPTQ v1 (default)', vals: [34.5, 25.0] }, { label: 'GPTQ v2', vals: [34.4, 25.5] }, { label: 'SVDQ', vals: [30.4, 24.5] }
     ], { max: 40, dec: true, unit: ' ms', cls: ['', 'a'], ticks: [[0, '0 ms'], [20, '20<span class="u"> ms</span>'], [40, '40 ms']], scale: 'milliseconds per forward pass, 0 to 40 (lower is faster)' });
     c.appendChild(h('div', 'key', '<span><i class="sw" style="background:var(--teal)"></i>NVIDIA RTX 4060</span><span><i class="sw" style="background:var(--amber)"></i>NVIDIA L4</span>'));
   }
@@ -239,9 +239,9 @@
       { t: 'Less waiting between jobs (CUDA graphs)', x: 'Every step runs the same list of GPU jobs. I record that list once and then start it with a single command, so the GPU does not wait for the CPU between jobs.',
         hot: ['trunk', 'head', 'sampler', 'inproj'], g: [[4.61, '4.61 GB', 'engine file'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, '']] },
       { t: 'Move less data', x: 'Now the GPU mostly waits for its own memory. So the output head multiplies 8-bit whole numbers too, and notes the best score in every group of 128 words. The sampler then opens only the groups that matter. With the SVDQ weights, several small steps also happen inside the big multiplies.',
-        hot: ['head', 'sampler'], g: [[4.61, '4.61 GB', 'engine file'], [33.3, '33.3 ms', 'SVDQ: 27.9 ms'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, '']] },
+        hot: ['head', 'sampler'], g: [[4.61, '4.61 GB', 'engine file'], [34.5, '34.5 ms', 'SVDQ: 30.4 ms'], [null, D, ''], [null, D, ''], [null, D, ''], [null, D, '']] },
       { t: 'Stop when the words stop changing', x: 'A block may take up to 64 steps, but most settle much sooner. If no word has changed for 4 steps in a row, I stop. In my tests that took about 17 to 22 forward passes per block on average, instead of 64.',
-        hot: ['sampler', 'stop'], keep: ['clean'], g: [[4.61, '4.61 GB', 'engine file'], [33.3, '33.3 ms', ''], [181, '181 tok/s', 'HumanEval prompts; GSM8K 134 tok/s'], [69.2, '69.2', 'GSM8K 89.2'], [4700, '~4.7k', 'tokens; ~9.8k with the 8-bit cache'], [21.5, '~17–22', 'coding / math; the limit is 64']] }
+        hot: ['sampler', 'stop'], keep: ['clean'], g: [[4.61, '4.61 GB', 'engine file'], [34.5, '34.5 ms', ''], [181, '181 tok/s', 'HumanEval prompts; GSM8K 134 tok/s'], [69.2, '69.2', 'GSM8K 89.2'], [4700, '~4.7k', 'tokens; ~9.8k with the 8-bit cache'], [21.5, '~17–22', 'coding / math; the limit is 64']] }
     ];
     var gEl = $('t-gauges'), bars = [];
     G.forEach(function (gd, gi) {

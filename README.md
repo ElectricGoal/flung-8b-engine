@@ -112,13 +112,13 @@ Three sets of 4-bit weights for the same model. Use **GPTQ v1** unless you have 
 | MBPP / SVAMP | 67.7 / 85.4 | 66.9 / 85.8 | 66.6 / 87.8 |
 | All 764 problems | 78.3 | 77.5 | 77.6 |
 | Minus v1 (95% CI) | | -0.8 (-2.0 to +0.5) | -0.6 (-2.2 to +0.9) |
-| Time per forward, RTX 4060 | 33.3 ms | not run | 27.9 ms |
+| Time per forward, RTX 4060 | 34.5 ms | 34.4 ms | 30.4 ms |
 | Time per forward, L4 | 25.0 ms | 25.5 ms | 24.5 ms |
 | Speed on an L4, HumanEval / GSM8K | 231 / 170 tok/s | 233 / 176 tok/s | 216 / 169 tok/s |
 | Speed on an L4, MBPP / SVAMP | 147 / 144 tok/s | 146 / 143 tok/s | 117 / 142 tok/s |
 | VRAM on an L4 | 7040 MB | 7040 MB | 7709 MB |
 
-The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. v2 itself was not run on the RTX 4060. Scores: 64 steps, 8 seeds, 6,112 answers per set. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
+The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. The v2 exams ran on an L4 only. Scores: 64 steps, 8 seeds, 6,112 answers per set. Details: [RESULTS.md](RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
 
 To use v2 or SVDQ, download the engine file. You also need the tokenizer from Option A above:
 
