@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612171600">
+<link rel="stylesheet" href="style.css?v=202612171700">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612171600" defer></script>
+<script src="app.js?v=202612171700" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -173,7 +173,7 @@
 
 <div class="tricks">
 <div class="trick"><span class="n">TRICK 1</span><h3>Do the repeated work once</h3><p>At each step the model works out settings for "how noisy is the text now?". The answer depends only on the step number, never on your text. So I worked out every answer in advance and kept just the small answer sheet.</p><b class="big">−2.62B params</b><p>That part (the "modulation") is 29% of the model. The table that replaces it is about 94 MB.</p></div>
-<div class="trick"><span class="n">TRICK 2</span><h3>4-bit trunk</h3><p>The trunk's 5.26 billion weights are rounded from 16 bits to 4. This is the biggest saving. The next two cards show how.</p><b class="big">~2.9 GB</b><p>for the whole trunk.</p></div>
+<div class="trick"><span class="n">TRICK 2</span><h3>4-bit trunk</h3><p>The trunk's 5.26 billion weights are rounded from 16 bits to 4. This is the biggest saving. The next three cards show how.</p><b class="big">~2.9 GB</b><p>for the whole trunk.</p></div>
 <div class="trick"><span class="n">TRICK 3</span><h3>8-bit head</h3><p>The output head picks the final words, so it's more sensitive. At 8 bits it picks the same word as the original 99.8% of the time; at 4 bits only 97.9%. It stays at 8, and so does the input projection.</p><b class="big">~0.55 GB</b><p>for the head.</p></div>
 <div class="trick"><span class="n">TRICK 4</span><h3>Prepare the word table</h3><p>The table that turns words into numbers needs a small clean-up (normalizing) before use. I do that once, in advance, so only one ready-to-use 16-bit copy sits on the GPU.</p><b class="big">1.09 GB</b><p>in the planned budget.</p></div>
 <div class="trick"><span class="n">TRICK 5</span><h3>Smaller notes (optional)</h3><p>The KV cache holds the model's notes about the text so far. Writing them in 8 bits (fp8) instead of 16 halves their size.</p><b class="big">0.49 → 0.24 MB</b><p>per token, so about 9.8k tokens fit instead of 4.7k.</p></div>
@@ -208,7 +208,7 @@
 <div class="lb">After: <b>68 bytes</b>, 3.8× smaller</div><div class="br"><i class="b4" style="width:25%">128 × 4 bits</i><i class="bs" style="width:1.5625%"></i><span>← + scale and minimum (4 bytes)</span></div>
 </div>
 <p>There is no retraining: the model learns nothing new, its weights are only stored more compactly.</p>
-<p><b>Not every part is treated the same way:</b></p>
+<p><b>Not every part is treated the same way.</b> With GPTQ, the default:</p>
 <div class="tw"><table>
 <tr><th>part</th><th>stored as</th><th>how</th></tr>
 <tr><td>qkv, proj, mlp0, mlp2 (weights in the 34 blocks)</td><td>4-bit</td><td>GPTQ, as above</td></tr>
@@ -217,8 +217,37 @@
 <tr><td>Word embeddings, modulation table</td><td>16-bit</td><td>Not quantized</td></tr>
 <tr><td>Attention, SwiGLU</td><td>–</td><td>Just math, no weights to store</td></tr>
 </table></div>
-<p><b>Why GPTQ?</b> I tried three 4-bit methods and counted how often each picks the same word as the original: nearest rounding 95.4%, AWQ 95.5%, GPTQ 95.8%. The gap is small, but GPTQ was the best of the three.</p>
+<p><b>Why GPTQ?</b> I tried three 4-bit methods and counted how often each picks the same word as the original: nearest rounding 95.4%, AWQ 95.5%, GPTQ 95.8%. The gap is small, but GPTQ was the best of the three. Later I also tried <a href="#how-svdq">SVDQ</a>, explained in the next card.</p>
 <p class="cap">For the curious: 4-bit asymmetric, group 128 along the input dimension, fp16 scale. The Hessian is XᵀX of each layer's inputs, from every third denoising step of the six runs, with the layers before it still in bf16. Damping 0.01, columns in their original order, blocks of 128. Agreement is teacher-forced argmax over 4 golden runs (110 steps), weights quantized only. Code: <code>ref/quant.py</code> and <code>ref/study.py</code>.</p>
+</div>
+
+<div class="card" id="how-svdq">
+<h3>How I quantize: SVDQ, in plain words</h3>
+<p style="margin-top:0"><b>The problem.</b> GPTQ shrinks the weights to 4 bits, but the numbers flowing through the model (the activations) still use 8. With 4 bits for both, the GPU has less to calculate and to move. But 4 bits give an activation only 16 levels, and its rounding error gets <b>multiplied by the weight</b>. A big weight makes a big error.</p>
+<p><b>The idea behind SVDQ:</b> split the weights into two parts. A small <b>side path</b> takes the part where errors would hurt most, and works in 16 bits with the unrounded input. The <b>main path</b> does the rest in 4 bits. Its weights do less of the sensitive work, so its errors matter less.</p>
+<p><b>A tiny example.</b> One input, 0.52, and one weight, 3.1. The correct output is 3.1 × 0.52 = <b>1.612</b>. Rounding turns the input into 0.5.</p>
+<div class="gqw"><svg class="gq" viewBox="0 0 380 372" role="img" aria-label="Only small numbers: the input 0.52 is rounded to 0.5, then multiplied by the weight 3.1. The result is 1.55 instead of 1.612, off by 0.062."><defs><marker id="gqm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--mut)"/></marker></defs><text class="hd" x="15" y="28" text-anchor="start">Without a side path</text><rect class="or" x="130" y="50" width="120" height="32" rx="4"/><text class="b" x="190" y="71" text-anchor="middle">input 0.52</text><path class="ax" d="M190 82V112" marker-end="url(#gqm)"/><rect class="rd" x="130" y="116" width="120" height="32" rx="4"/><text class="w" x="190" y="137" text-anchor="middle">rounded to 0.5</text><path class="ax" d="M190 148V178" marker-end="url(#gqm)"/><rect class="rd" x="130" y="182" width="120" height="32" rx="4"/><text class="w" x="190" y="203" text-anchor="middle">× 3.1</text><path class="ax" d="M190 214V276" marker-end="url(#gqm)"/><rect class="or" x="130" y="280" width="120" height="32" rx="4"/><text class="b" x="190" y="301" text-anchor="middle">1.55</text><text class="m" x="190" y="334" text-anchor="middle">correct: 3.1 × 0.52 = 1.612</text><text class="b" x="190" y="358" text-anchor="middle">off by 0.062</text></svg><svg class="gq" viewBox="0 0 380 372" role="img" aria-label="SVDQ: the weight 3.1 is split into 0.1 and 3. The main path multiplies the rounded input 0.5 by 0.1. The side path multiplies the unrounded input 0.52 by 3. Together they give 1.61 instead of 1.612, off by 0.002."><text class="hd" x="15" y="28" text-anchor="start">SVDQ: 3.1 is split into 0.1 + 3</text><rect class="or" x="130" y="50" width="120" height="32" rx="4"/><text class="b" x="190" y="71" text-anchor="middle">input 0.52</text><path class="ax" d="M150 82L104 112" marker-end="url(#gqm)"/><path class="nu" d="M230 82L276 112" marker-end="url(#gqa)"/><rect class="rd" x="35" y="116" width="130" height="32" rx="4"/><text class="w" x="100" y="137" text-anchor="middle">rounded to 0.5</text><rect class="nr" x="215" y="116" width="130" height="32" rx="4"/><text class="b" x="280" y="137" text-anchor="middle">stays 0.52</text><path class="ax" d="M100 148V178" marker-end="url(#gqm)"/><path class="nu" d="M280 148V178" marker-end="url(#gqa)"/><rect class="rd" x="35" y="182" width="130" height="32" rx="4"/><text class="w" x="100" y="203" text-anchor="middle">× 0.1 = 0.05</text><rect class="nr" x="215" y="182" width="130" height="32" rx="4"/><text class="b" x="280" y="203" text-anchor="middle">× 3 = 1.56</text><text class="m" x="100" y="234" text-anchor="middle">main path, 4-bit</text><text class="m" x="280" y="234" text-anchor="middle">side path, 16-bit</text><path class="ax" d="M100 242L150 276" marker-end="url(#gqm)"/><path class="nu" d="M280 242L230 276" marker-end="url(#gqa)"/><rect class="or" x="130" y="280" width="120" height="32" rx="4"/><text class="b" x="190" y="301" text-anchor="middle">add: 1.61</text><text class="m" x="190" y="334" text-anchor="middle">correct: 3.1 × 0.52 = 1.612</text><text class="b" x="190" y="358" text-anchor="middle">off by 0.002</text></svg></div>
+<p>The input is rounded just as roughly in both pictures. On the right, that error is multiplied by 0.1 instead of 3.1.</p>
+<p><b>How can the side path stay small?</b> A layer has millions of weights, so a full 16-bit copy would be as big as the original. But many rows of the table resemble each other. The side path stores only <b>128 shared patterns</b>, and how much of each pattern every row uses. The math tool that finds the best patterns is called <b>SVD</b> (singular value decomposition), which gives SVDQ its name.</p>
+<p><b>The steps I follow</b>, for each of the 136 weight tables in the trunk:</p>
+<ol style="margin:.4rem 0;padding-left:1.2rem">
+<li><b>Watch the model work.</b> As with GPTQ, but on 256 sample prompts: 128 general, 64 math and 64 code.</li>
+<li><b>Even out the inputs.</b> Some inputs are far larger than others and would use up the 16 levels. Each input is divided by a fixed number to bring them closer together, and the weights are fitted to the evened-out inputs.</li>
+<li><b>Find the side path.</b> Pick the 128 patterns that matter most once the activations are rounded.</li>
+<li><b>Round the rest with GPTQ</b>, as in the card above, but in groups of 64 and fitted to the <i>rounded</i> inputs the engine will really see.</li>
+<li><b>Correct, then repeat once.</b> Fit the side path again, now that the rounding errors of step 4 are known, so it can cancel part of them. Then do steps 4 and 5 one more time and keep the better round.</li>
+</ol>
+<p><b>What differs from GPTQ:</b></p>
+<div class="tw"><table>
+<tr><th></th><th>GPTQ</th><th>SVDQ</th></tr>
+<tr><td>Weights</td><td>4-bit, groups of 128</td><td>4-bit, groups of 64</td></tr>
+<tr><td>Activations</td><td>8-bit, groups of 128</td><td>4-bit, groups of 64</td></tr>
+<tr><td>Side path</td><td>none</td><td>128 patterns per table, 16-bit, 0.5 GB in total</td></tr>
+<tr><td>Engine file</td><td>4.61 GB</td><td>5.28 GB</td></tr>
+<tr><td>Input projection, output head, embeddings</td><td colspan="2">the same in both</td></tr>
+</table></div>
+<p><b>Does it work?</b> On 16 prompts it had not seen, the average layer error is about the same as with GPTQ v1, although the activations have half the bits. <a href="#versions">Section 6</a> has the exam scores and speeds, and <a href="#faster">section 4</a> shows how the engine keeps the side path cheap.</p>
+<p class="cap">For the curious: a layer computes <code>R z + U (V x)</code>. <code>z</code> is <code>x / s</code> rounded to signed 4-bit, <code>R</code> the 4-bit weights, <code>U</code> and <code>V</code> the rank-128 side path in fp16. Everything is fitted to the output error on recorded inputs, not to the weight error. <code>s</code> is picked per table from six candidates; damping 0.001; 240 prompts to fit, 16 held out. The method follows <a href="https://arxiv.org/abs/2411.05007">SVDQuant</a>, with the fit changed for this model. Code: <code>ref/svdq.py</code> and <code>ref/svdq_run.py</code>.</p>
 </div>
 
 <div class="card">
@@ -482,7 +511,7 @@
 </table></div>
 <ul class="dul">
 <li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>
-<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it. It matches v1 on average. The correction is extra work, so the engine does it <a href="#faster">inside the other steps</a>. Each pass is the quickest of the three on the RTX 4060, and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ gets fewer. It needs about 0.7 GB more memory.</li>
+<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it (<a href="#how-svdq">how it works</a>). It matches v1 on average. The correction is extra work, so the engine does it <a href="#faster">inside the other steps</a>. Each pass is the quickest of the three on the RTX 4060, and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ gets fewer. It needs about 0.7 GB more memory.</li>
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
 </ul>
 <p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
