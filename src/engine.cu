@@ -1,5 +1,6 @@
-// Engine: weight loading, the 34-block forward (captured as CUDA graphs), and the sampler loop of
-// generation_flung.py (prefill on the 128 grid, SDE backtrack, self-conditioning, early stop, clean re-run).
+// FLUNG 8B as a WeaveLayer-style model package (src/rt/runtime.h): the trunk is a flat sequence of Op calls inside
+// graph regions, built by one eager init forward; the sampler loop of generation_flung.py drives it (prefill on the
+// 128 grid, SDE backtrack, self-conditioning, early stop, clean re-run).
 #include "engine.h"
 
 #include <algorithm>
@@ -7,12 +8,32 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <map>
 #include <stdexcept>
 
-#include "json.h"
-#include "ops.h"
+#include "flung_ops.h"
+
+using flung::Arrival;
+using flung::Attention;
+using flung::Backtrack;
+using flung::ChunkMax;
+using flung::CleanEmbed;
+using flung::CleanEstimate;
+using flung::FinalLn;
+using flung::HeadW8A8;
+using flung::Linear;
+using flung::LinearW4A4;
+using flung::LinearW4A8;
+using flung::LnGluW4A4;
+using flung::LnLinearW4A4;
+using flung::LnMod;
+using flung::LnModQuant;
+using flung::Noise;
+using flung::QkvPost;
+using flung::QuantAct;
+using flung::Residual;
+using flung::Swiglu;
+using flung::SwigluQuant;
+using rt::Tensor;
 
 namespace {
 
@@ -24,158 +45,76 @@ constexpr int ROPE_MAX = 16384 + 2 * BLK;
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-template <typename T>
-T* dalloc(size_t n) {
-  void* p = nullptr;
-  CK(cudaMalloc(&p, n * sizeof(T)));
-  CK(cudaMemset(p, 0, n * sizeof(T)));
-  return static_cast<T*>(p);
+// load every tensor except the other step counts' tables
+std::function<bool(const std::string&)> keep_for_steps(int steps) {
+  const std::string tab = "s" + std::to_string(steps);
+  return [tab](const std::string& n) {
+    return !((n.rfind("mod.s", 0) == 0 || n.rfind("sched.", 0) == 0) && n != "mod." + tab);
+  };
+}
+
+void read_exact(FILE* f, void* dst, size_t bytes, const char* what) {
+  if (fread(dst, 1, bytes, f) != bytes) throw std::runtime_error(std::string("short read: ") + what);
 }
 
 }  // namespace
 
 Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_fp8, bool a8)
-    : steps_(steps), kv_fp8_(kv_fp8), a8_(a8) {
-  FILE* f = fopen(path.c_str(), "rb");
-  if (!f) throw std::runtime_error("cannot open " + path);
-  char magic[8];
-  uint32_t ver = 0, hlen = 0;
-  if (fread(magic, 1, 8, f) != 8 || memcmp(magic, "FLUNGENG", 8) != 0 || fread(&ver, 4, 1, f) != 1 ||
-      fread(&hlen, 4, 1, f) != 1 || ver != 1)
-    throw std::runtime_error("not a v1 flung engine file: " + path);
-  std::string hs(hlen, '\0');
-  if (fread(hs.data(), 1, hlen, f) != hlen) throw std::runtime_error("truncated header");
-  const Json h = Json::parse(hs);
-  const size_t data_start = (16 + hlen + 4095) / 4096 * 4096;
-  const Json& cfg = h["config"];
+    : steps_(steps), w_(path, keep_for_steps(steps)), kv_fp8_(kv_fp8), a8_(a8) {
+  const Json& cfg = w_.config();
   L_ = static_cast<int>(cfg["depth"].i());
   V_ = static_cast<int>(cfg["vocab_size"].i());
   if (cfg["d_model"].i() != D || cfg["n_heads"].i() != NH) throw std::runtime_error("unsupported model dims");
   const std::string tab = "s" + std::to_string(steps);
-  if (!h["tensors"].has("mod." + tab)) throw std::runtime_error("no modulation table for steps=" + std::to_string(steps));
+  if (!w_.has("mod." + tab)) throw std::runtime_error("no modulation table for steps=" + std::to_string(steps));
+  sched_ = w_.read_host_f64("sched." + tab);
 
-  // load every tensor except other step tables into one device buffer
-  std::map<std::string, size_t> dev_off;
-  size_t total = 0;
-  for (const auto& [name, e] : h["tensors"].obj) {
-    if ((name.rfind("mod.s", 0) == 0 || name.rfind("sched.", 0) == 0) && name != "mod." + tab) continue;
-    dev_off[name] = total;
-    total += (e["nbytes"].i() + 255) / 256 * 256;
-  }
-  CK(cudaMalloc(&wbuf_, total));
-  weights_bytes_ = total;
-  constexpr size_t CHUNK = 64 << 20;
-  void* pinned = nullptr;
-  CK(cudaMallocHost(&pinned, CHUNK));
-  for (const auto& [name, off] : dev_off) {
-    const Json& e = h["tensors"][name];
-    size_t n = e["nbytes"].i(), src = data_start + e["offset"].i();
-    for (size_t done = 0; done < n; done += CHUNK) {
-      const size_t m = std::min(CHUNK, n - done);
-      if (fseeko(f, static_cast<off_t>(src + done), SEEK_SET) != 0 || fread(pinned, 1, m, f) != m)
-        throw std::runtime_error("read failed: " + name);
-      CK(cudaMemcpy(static_cast<uint8_t*>(wbuf_) + off + done, pinned, m, cudaMemcpyHostToDevice));
-    }
-  }
-  CK(cudaFreeHost(pinned));
-  {  // schedule (host)
-    const Json& e = h["tensors"]["sched." + tab];
-    sched_.resize(e["nbytes"].i() / 8);
-    if (fseeko(f, static_cast<off_t>(data_start + e["offset"].i()), SEEK_SET) != 0 ||
-        fread(sched_.data(), 8, sched_.size(), f) != sched_.size())
-      throw std::runtime_error("read failed: sched");
-  }
-  fclose(f);
-
-  auto ptr = [&](const std::string& n) -> const void* {
-    auto it = dev_off.find(n);
-    if (it == dev_off.end()) throw std::runtime_error("missing tensor " + n);
-    return static_cast<uint8_t*>(wbuf_) + it->second;
-  };
-  bool has_svdq = false;
-  auto lin = [&](const std::string& n) {
-    const Json& m = h["linears"][n];
-    QLinear q;
-    q.N = static_cast<int>(m["N"].i()), q.K = static_cast<int>(m["K"].i()), q.bits = static_cast<int>(m["bits"].i());
-    q.w = static_cast<const uint8_t*>(ptr(n + ".qweight"));
-    if (q.bits < 16) q.s = static_cast<const half*>(ptr(n + ".scale")), q.m = static_cast<const half*>(ptr(n + ".min"));
-    if (m.has("abits")) {
-      q.abits = static_cast<int>(m["abits"].i()), q.rank = static_cast<int>(m["rank"].i());
-      if (q.abits != 4) throw std::runtime_error(n + ": low-rank linears need 4-bit activations");
-      q.inv_smooth = static_cast<const float*>(ptr(n + ".inv_smooth"));
-      if (q.rank) q.down = static_cast<const uint8_t*>(ptr(n + ".down")), q.up = static_cast<const uint8_t*>(ptr(n + ".up"));
-      // repack in place: S takes the bytes of s, Z a quarter of those of m
-      const size_t nb = static_cast<size_t>(q.K / 64) * q.N * sizeof(half);
-      uint8_t* tmp = dalloc<uint8_t>(nb + nb / 4);
-      pack_scales_a4(q.s, q.m, tmp, reinterpret_cast<uint32_t*>(tmp + nb), q.N, q.K, nullptr);
-      CK(cudaMemcpy(const_cast<half*>(q.s), tmp, nb, cudaMemcpyDeviceToDevice));
-      CK(cudaMemcpy(const_cast<half*>(q.m), tmp + nb, nb / 4, cudaMemcpyDeviceToDevice));
-      CK(cudaFree(tmp));
-      q.S = q.s, q.Z = reinterpret_cast<const uint32_t*>(q.m), q.s = q.m = nullptr;
-      has_svdq = true;
-    }
-    return q;
-  };
-  embed_ = static_cast<const half*>(ptr("embed"));
-  scp_ = lin("self_cond_proj");
+  embed_ = w_.as<half>("embed");
+  scp_ = w_.linear("self_cond_proj");
   scp_.acc16 = acc16;
-  scp_bias_ = static_cast<const float*>(ptr("self_cond_proj.bias"));
-  head_ = lin("output_head.proj");
+  scp_bias_ = w_.as<float>("self_cond_proj.bias");
+  head_ = w_.linear("output_head.proj");
   head_.acc16 = acc16 && getenv("FLUNG_HEAD_ACC32") == nullptr;
-  head_bias_ = static_cast<const float*>(ptr("output_head.bias"));
+  head_bias_ = w_.as<float>("output_head.bias");
   head_a8_ = a8_ && head_.acc16 && head_.bits == 8 && !head_.abits;  // --no-a8, --acc32: the fp16 head
-  mod_ = static_cast<const half*>(ptr("mod." + tab));
-  mod_clean_ = static_cast<const half*>(ptr("mod.clean"));
+  mod_ = w_.as<half>("mod." + tab);
+  mod_clean_ = w_.as<half>("mod.clean");
   for (int l = 0; l < L_; l++) {
     const std::string b = "blocks." + std::to_string(l) + ".";
-    qkv_.push_back(lin(b + "attn.qkv"));
-    proj_.push_back(lin(b + "attn.proj"));
-    mlp0_.push_back(lin(b + "mlp.0"));
-    mlp2_.push_back(lin(b + "mlp.2"));
+    qkv_.push_back(w_.linear(b + "attn.qkv"));
+    proj_.push_back(w_.linear(b + "attn.proj"));
+    mlp0_.push_back(w_.linear(b + "mlp.0"));
+    mlp2_.push_back(w_.linear(b + "mlp.2"));
     if (mlp0_[l].abits == 4) pair_glu(mlp0_[l]);
     for (auto* v : {&qkv_, &proj_, &mlp0_, &mlp2_}) {
       v->back().acc16 = acc16;
       if (v->back().abits != qkv_[0].abits) throw std::runtime_error("W4A4 must cover all trunk linears or none: " + b);
     }
-    qn_.push_back(static_cast<const float*>(ptr(b + "q_norm")));
-    kn_.push_back(static_cast<const float*>(ptr(b + "k_norm")));
+    qn_.push_back(w_.as<float>(b + "q_norm"));
+    kn_.push_back(w_.as<float>(b + "k_norm"));
   }
-
-  // state
-  cap_ = (ctx + 2 * BLK + 63) / 64 * 64;  // + room for the padded first chunk and the block being denoised
-  xin_ = dalloc<half>(BLK * 2 * D);
-  act_ = dalloc<half>(BLK * D);
-  u_ = dalloc<half>(BLK * FF);
-  q_ = dalloc<half>(BLK * D);
-  o_ = dalloc<half>(BLK * D);
   if (const char* m = getenv("FLUNG_A8_MASK")) a8_mask_ = atoi(m);
   kv_unscaled_ = getenv("FLUNG_KV_UNSCALED") != nullptr;  // A/B against the per-row fp8 KV scales
-  if (a8_) qa_ = dalloc<int8_t>(BLK * FF), sa_ = dalloc<float>(BLK * (FF / GROUP)), ag_ = dalloc<int>(BLK * (FF / GROUP));
-  const size_t kv_bytes = L_ * kv_layer_bytes(cap_, kv_fp8_);
-  kc_ = dalloc<uint8_t>(kv_bytes);
-  vc_ = dalloc<uint8_t>(kv_bytes);
-  h_ = dalloc<float>(BLK * D);
-  if (has_svdq) {
-    a4_ = {dalloc<uint32_t>(BLK * FF / 8), dalloc<float>(BLK * (FF / 64) * 2), dalloc<half>(BLK * ((FF / 64 + 15) / 16 * 16)),
-           dalloc<int>(BLK * BLK), dalloc<half2>(BLK * BLK / 2)};
-    stats_ = dalloc<float2>(BLK);
-  }
-  const size_t csz = std::max({SPLIT_QKV * 3 * D, SPLIT_PROJ * D, SPLIT_MLP0 * 2 * FF, SPLIT_MLP2 * D, SPLIT_SCP * D});
-  c_ = dalloc<float>(BLK * csz);
-  logits_ = dalloc<float>(static_cast<size_t>(BLK) * V_);
-  x_ = dalloc<float>(BLK * D);
-  x0_ = dalloc<float>(BLK * D);
-  z_ = dalloc<float>(BLK * D);
+  autotune_ = getenv("FLUNG_AUTOTUNE") != nullptr;
   kcap_ = getenv("FLUNG_NUCLEUS_CAP") ? std::max(1, atoi(getenv("FLUNG_NUCLEUS_CAP"))) : NUCLEUS_CAP;  // test hook
-  kidx_ = dalloc<int>(static_cast<size_t>(BLK) * kcap_);
-  kw_ = dalloc<float>(static_cast<size_t>(BLK) * kcap_);
-  kcnt_ = dalloc<int>(BLK);
-  ckey_ = dalloc<unsigned long long>(static_cast<size_t>(BLK) * (V_ / VCHUNK));
-  argmax_ = dalloc<int>(BLK);
-  ids_dev_ = dalloc<int>(BLK);
-  params_ = dalloc<FwdParams>(1);
-  CK(cudaMallocHost(&ids_host_, BLK * sizeof(int)));
-  CK(cudaMallocHost(&cnt_host_, BLK * sizeof(int)));
+
+  // persistent state; the Ops allocate their own intermediates on the init forward
+  cap_ = (ctx + 2 * BLK + 63) / 64 * 64;  // + room for the padded first chunk and the block being denoised
+  const size_t kv_bytes = L_ * kv_layer_bytes(cap_, kv_fp8_);
+  rt_.buf("params", sizeof(FwdParams));
+  rt_.buf("ids", sizeof(int) * BLK);
+  rt_.buf("xin", sizeof(half) * BLK * 2 * D);
+  rt_.buf("h", sizeof(float) * BLK * D);
+  rt_.buf("kv.k", kv_bytes);
+  rt_.buf("kv.v", kv_bytes);
+  for (const char* n : {"x", "x0", "z"}) rt_.buf(n, sizeof(float) * BLK * D);
+  rt_.buf("nucleus.idx", sizeof(int) * BLK * kcap_);
+  rt_.buf("nucleus.w", sizeof(float) * BLK * kcap_);
+  rt_.buf("nucleus.count", sizeof(int) * BLK);
+  rt_.buf("argmax", sizeof(int) * BLK);
+  rt_.buf("logits", sizeof(float) * BLK * V_);
+  rt_.buf("chunk_keys", sizeof(unsigned long long) * BLK * (V_ / VCHUNK));
+  if (qkv_[0].abits == 4) rt_.buf("ln_stats", sizeof(float2) * BLK);
   {  // RoPE table exactly as _rope(): angle in float64, cos/sin rounded to fp32
     std::vector<float2> rope(static_cast<size_t>(ROPE_MAX) * (HD / 2));
     for (int p = 0; p < ROPE_MAX; p++)
@@ -184,28 +123,36 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
         const double a = static_cast<double>(static_cast<float>(p)) * omega;
         rope[static_cast<size_t>(p) * (HD / 2) + i] = make_float2(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
       }
-    rope_ = dalloc<float2>(rope.size());
-    CK(cudaMemcpy(rope_, rope.data(), rope.size() * sizeof(float2), cudaMemcpyHostToDevice));
+    rt_.constant("rope", rope.data(), rope.size() * sizeof(float2));
   }
-  CK(cudaStreamCreateWithFlags(&st_, cudaStreamNonBlocking));
+  CK(cudaMallocHost(&ids_host_, BLK * sizeof(int)));
+  CK(cudaMallocHost(&cnt_host_, BLK * sizeof(int)));
+  init_forward();
 }
 
 Engine::~Engine() {
-  if (prof_n_) {
-    double tot = 0;
-    for (auto& [k, v] : prof_ms_) tot += v;
-    fprintf(stderr, "profile over %d denoise forwards (ungraphed), per forward:\n", prof_n_);
-    for (auto& [k, v] : prof_ms_) fprintf(stderr, "  %-12s %7.3f ms  %5.1f%%\n", k.c_str(), v / prof_n_, 100 * v / tot);
-    fprintf(stderr, "  %-12s %7.3f ms\n", "total", tot / prof_n_);
-  }
-  for (auto g : graph_)
-    if (g) cudaGraphExecDestroy(g);
-  for (void* p : std::initializer_list<void*>{wbuf_, xin_, act_, u_, q_, o_, qa_, sa_, ag_, a4_.a, a4_.sa, a4_.sm, a4_.t, a4_.vx, stats_, kc_, vc_, h_, c_, logits_, x_, x0_, z_, kidx_,
-                                              kw_, kcnt_, ckey_, argmax_, ids_dev_, rope_, params_})
-    cudaFree(p);
   cudaFreeHost(ids_host_);
   cudaFreeHost(cnt_host_);
-  cudaStreamDestroy(st_);
+}
+
+// Init by one forward (WeaveLayer 3.4): every Op runs once, eagerly, at the largest block (128 rows) on dummy inputs.
+// That builds the Ops and their buffers (and autotunes); freeze() then zeroes all state and fixes the addresses.
+void Engine::init_forward() {
+  const std::vector<int> ids(BLK, 0);
+  clean_pass(ids.data(), BLK, 0, 0, "init");
+  set_params(BLK, 0, 0, mod_);
+  Tensor &x = rt_.get("x"), &z = rt_.get("z"), &x0 = rt_.get("x0");
+  rt_.op<Noise>("noise")(x, 0, 0);
+  rt_.fork("noise");  // creates the side stream now rather than on the first decode step
+  rt_.op<Noise>("noise")(z, 0, 1);
+  rt_.fork_end();
+  rt_.wait("noise");
+  rt_.op<Backtrack>("backtrack")(x, z, x0, rt_.get("xin"), static_cast<float>(sched_[3]),
+                                 static_cast<float>(sched_[4]), BLK);
+  trunk(true, false);
+  estimate(GenConfig{});
+  rt_.op<Arrival>("arrival")(x, x0, z, static_cast<float>(sched_[2]));
+  rt_.freeze();
 }
 
 double Engine::vram_used_mb() const {
@@ -214,138 +161,74 @@ double Engine::vram_used_mb() const {
   return (tot - fr) / 1e6;
 }
 
-void Engine::forward(bool head, FILE* dump) {
-  auto dump_h = [&](const float* buf, size_t count) {  // debug only: never inside a captured graph
-    if (!dump) return;
-    std::vector<float> host(count);
-    CK(cudaMemcpyAsync(host.data(), buf, count * sizeof(float), cudaMemcpyDeviceToHost, st_));
-    CK(cudaStreamSynchronize(st_));
-    fwrite(host.data(), sizeof(float), count, dump);
-  };
-  const size_t lstride = kv_layer_bytes(cap_, kv_fp8_);  // bytes
-  auto mark = [&](const char* name) {  // FLUNG_PROFILE: events between ops (never inside a captured graph)
-    if (!prof_) return;
-    cudaEvent_t e;
-    CK(cudaEventCreate(&e));
-    CK(cudaEventRecord(e, st_));
-    prof_->push_back({name, e});
-  };
-  mark("start");
-  gemm(xin_, scp_, c_, SPLIT_SCP, st_);
-  residual(h_, c_, SPLIT_SCP, params_, 0, 0, scp_bias_, stats_, st_);
-  mark("input_proj");
-  dump_h(h_, BLK * D);
+// The model, as code (WeaveLayer 3.3). One graph region per variant: "clean" (no head) and "denoise".
+// Trunk linears run W4A4 (SVDQ files), W4A8, or with fp16 activations (--no-a8, FLUNG_A8_MASK).
+void Engine::trunk(bool head, bool eager) {
+  if (!rt_.region_begin(head ? "denoise" : "clean", eager)) return;
+  Tensor &h = rt_.get("h"), &kc = rt_.get("kv.k"), &vc = rt_.get("kv.v"), &rope = rt_.get("rope");
+  const bool a4 = qkv_[0].abits == 4;
+  Tensor* stats = a4 ? &rt_.get("ln_stats") : nullptr;
+  const int kv_mode = kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0;
+  const size_t hbytes = sizeof(float) * BLK * D;
+  auto sp = [&](int splits) { return autotune_ ? 0 : splits; };
+
+  Tensor& sc = rt_.op<Linear>("scp", scp_, SPLIT_SCP, "c")(rt_.get("xin"));
+  rt_.op<Residual>("scp.res", 0, 0, scp_bias_)(h, sc, stats);
+  rt_.probe(h, hbytes);
   for (int l = 0; l < L_; l++) {
-    uint8_t* kc = kc_ + l * lstride;
-    uint8_t* vc = vc_ + l * lstride;
-    const bool a4 = qkv_[l].abits == 4;
+    const std::string p = "l" + std::to_string(l) + ".";
+    const QLinear &Wqkv = qkv_[l], &Wproj = proj_[l], &W0 = mlp0_[l], &W2 = mlp2_[l];
+    Tensor& qkv =
+        a4                ? rt_.op<LnLinearW4A4>(p + "qkv", Wqkv, sp(SPLIT4_QKV), "c", l, 0)(h, *stats)
+        : use_a8(Wqkv, 0) ? rt_.op<LinearW4A8>(p + "qkv", Wqkv, sp(SPLIT_QKV), "c")(rt_.op<LnModQuant>(p + "ln1", l, 0)(h))
+                          : rt_.op<Linear>(p + "qkv", Wqkv, sp(SPLIT_QKV), "c")(rt_.op<LnMod>(p + "ln1", "act", l, 0)(h));
+    Tensor& q = rt_.op<QkvPost>(p + "qkv_post", "q", l, cap_, qn_[l], kn_[l], kv_mode)(qkv, rope, kc, vc);
+    Tensor& o = rt_.op<Attention>(p + "attn", "o", l, cap_, kv_fp8_)(q, kc, vc);
+    Tensor& proj =
+        a4                 ? rt_.op<LinearW4A4>(p + "proj", Wproj, sp(SPLIT4_PROJ), "c")(o)
+        : use_a8(Wproj, 1) ? rt_.op<LinearW4A8>(p + "proj", Wproj, sp(SPLIT_PROJ), "c")(rt_.op<QuantAct>(p + "proj_q", D)(o))
+                           : rt_.op<Linear>(p + "proj", Wproj, sp(SPLIT_PROJ), "c")(o);
+    rt_.op<Residual>(p + "res1", l, 0, nullptr)(h, proj, stats);
+    Tensor* y;
     if (a4) {
-      gemm_a4_ln(h_, stats_, params_, l, 0, qkv_[l], a4_, c_, SPLIT4_QKV, st_);
-    } else if (use_a8(qkv_[l], 0)) {
-      ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 0, st_);
-      mark("ln_mod");
-      gemm_a8(qa_, sa_, ag_, qkv_[l], c_, SPLIT_QKV, st_);
+      y = &rt_.op<LinearW4A4>(p + "mlp2", W2, sp(SPLIT4_MLP2), "c")(rt_.op<LnGluW4A4>(p + "mlp0", W0, "u", l, 1)(h, *stats));
     } else {
-      ln_mod(h_, act_, params_, l, 0, st_);
-      mark("ln_mod");
-      gemm(act_, qkv_[l], c_, SPLIT_QKV, st_);
+      Tensor& c =
+          use_a8(W0, 2) ? rt_.op<LinearW4A8>(p + "mlp0", W0, sp(SPLIT_MLP0), "c")(rt_.op<LnModQuant>(p + "ln2", l, 1)(h))
+                        : rt_.op<Linear>(p + "mlp0", W0, sp(SPLIT_MLP0), "c")(rt_.op<LnMod>(p + "ln2", "act", l, 1)(h));
+      y = use_a8(W2, 3) ? &rt_.op<LinearW4A8>(p + "mlp2", W2, sp(SPLIT_MLP2), "c")(rt_.op<SwigluQuant>(p + "swiglu")(c))
+                        : &rt_.op<Linear>(p + "mlp2", W2, sp(SPLIT_MLP2), "c")(rt_.op<Swiglu>(p + "swiglu", "u")(c));
     }
-    mark("gemm_qkv");
-    qkv_post(c_, a4 ? SPLIT4_QKV : SPLIT_QKV, qn_[l], kn_[l], rope_, q_, kc, vc, cap_, kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0, params_, st_);
-    mark("qknorm_rope");
-    attention(q_, kc, vc, o_, cap_, kv_fp8_, params_, st_);
-    mark("attention");
-    if (a4) {
-      gemm_a4(o_, proj_[l], a4_, c_, SPLIT4_PROJ, st_);
-    } else if (use_a8(proj_[l], 1)) {
-      quant_act(o_, D, qa_, sa_, ag_, st_);
-      gemm_a8(qa_, sa_, ag_, proj_[l], c_, SPLIT_PROJ, st_);
-    } else {
-      gemm(o_, proj_[l], c_, SPLIT_PROJ, st_);
-    }
-    mark("gemm_proj");
-    residual(h_, c_, a4 ? SPLIT4_PROJ : SPLIT_PROJ, params_, l, 0, nullptr, stats_, st_);
-    mark("residual");
-    if (a4) {
-      gemm_a4_ln_glu(h_, stats_, params_, l, 1, mlp0_[l], a4_, u_, st_);
-    } else if (use_a8(mlp0_[l], 2)) {
-      ln_mod_quant(h_, qa_, sa_, ag_, params_, l, 1, st_);
-      mark("ln_mod");
-      gemm_a8(qa_, sa_, ag_, mlp0_[l], c_, SPLIT_MLP0, st_);
-    } else {
-      ln_mod(h_, act_, params_, l, 1, st_);
-      mark("ln_mod");
-      gemm(act_, mlp0_[l], c_, SPLIT_MLP0, st_);
-    }
-    mark("gemm_mlp0");
-    if (a4) {
-      gemm_a4(u_, mlp2_[l], a4_, c_, SPLIT4_MLP2, st_);
-    } else if (use_a8(mlp2_[l], 3)) {
-      swiglu_quant(c_, SPLIT_MLP0, qa_, sa_, ag_, st_);
-      mark("swiglu");
-      gemm_a8(qa_, sa_, ag_, mlp2_[l], c_, SPLIT_MLP2, st_);
-    } else {
-      swiglu(c_, SPLIT_MLP0, u_, st_);
-      mark("swiglu");
-      gemm(u_, mlp2_[l], c_, SPLIT_MLP2, st_);
-    }
-    mark("gemm_mlp2");
-    residual(h_, c_, a4 ? SPLIT4_MLP2 : SPLIT_MLP2, params_, l, 1, nullptr, stats_, st_);
-    mark("residual");
-    dump_h(h_, BLK * D);
+    rt_.op<Residual>(p + "res2", l, 1, nullptr)(h, *y, stats);
+    rt_.probe(h, hbytes);
   }
   if (head) {
-    final_ln(h_, act_, st_);
-    mark("final_ln");
+    Tensor &a = rt_.op<FinalLn>("final_ln", "act")(h), &logits = rt_.get("logits"), &keys = rt_.get("chunk_keys");
     if (head_a8_) {
-      quant_act(act_, D, qa_, sa_, ag_, st_);
-      head_a8(qa_, sa_, ag_, head_, head_bias_, logits_, ckey_, st_);
+      rt_.op<HeadW8A8>("head", head_, head_bias_)(rt_.op<QuantAct>("head_q", D)(a), logits, keys);
     } else {
-      gemm(act_, head_, logits_, 1, st_);
-      chunk_max(logits_, head_bias_, V_, ckey_, st_);
+      rt_.op<ChunkMax>("chunk_max", head_bias_, V_)(rt_.op<Linear>("head", head_, 1, "logits")(a), keys);
     }
-    mark("gemm_head");
-    dump_h(logits_, static_cast<size_t>(BLK) * V_);
+    rt_.probe(logits, sizeof(float) * BLK * V_);
   }
+  rt_.region_end();
 }
 
-void Engine::run_graph(bool head) {
-  static const bool profile = getenv("FLUNG_PROFILE") != nullptr;
-  if (profile && head) {  // ungraphed forward with per-op events; accumulate into prof_ms_
-    std::vector<std::pair<const char*, cudaEvent_t>> marks;
-    prof_ = &marks;
-    forward(head);
-    prof_ = nullptr;
-    CK(cudaStreamSynchronize(st_));
-    for (size_t i = 1; i < marks.size(); i++) {
-      float ms = 0;
-      CK(cudaEventElapsedTime(&ms, marks[i - 1].second, marks[i].second));
-      prof_ms_[marks[i].first] += ms;
-    }
-    for (auto& m : marks) CK(cudaEventDestroy(m.second));
-    prof_n_++;
-    return;
-  }
-  cudaGraphExec_t& g = graph_[head];
-  if (!g) {
-    cudaGraph_t graph;
-    CK(cudaStreamBeginCapture(st_, cudaStreamCaptureModeThreadLocal));
-    forward(head);
-    CK(cudaStreamEndCapture(st_, &graph));
-    CK(cudaGraphInstantiate(&g, graph, 0));
-    CK(cudaGraphDestroy(graph));
-  }
-  CK(cudaGraphLaunch(g, st_));
+void Engine::estimate(const GenConfig& cfg) {
+  rt_.op<CleanEstimate>("estimate", head_bias_, V_, kcap_, embed_)(
+      rt_.get("logits"), rt_.get("chunk_keys"), cfg.temperature, cfg.top_p, rt_.get("argmax"), rt_.get("nucleus.idx"), rt_.get("nucleus.w"),
+      rt_.get("nucleus.count"), rt_.get("x0"));
 }
 
 void Engine::set_params(int n, int past, int pos0, const half* mod) {
-  set_fwd_params(params_, n, past, pos0, mod, st_);
+  set_fwd_params(rt_.get("params").as<FwdParams>(), n, past, pos0, mod, rt_.main_stream());
 }
 
 void Engine::clean_pass(const int* ids_host, int n, int past, int pos0, const char* tag) {
   set_params(n, past, pos0, mod_clean_);
-  CK(cudaMemcpyAsync(ids_dev_, ids_host, n * sizeof(int), cudaMemcpyHostToDevice, st_));
-  clean_embed(ids_dev_, embed_, xin_, params_, st_);
+  Tensor& ids = rt_.get("ids");
+  CK(cudaMemcpyAsync(ids.p, ids_host, n * sizeof(int), cudaMemcpyHostToDevice, rt_.main_stream()));
+  rt_.op<CleanEmbed>("embed", embed_)(ids, rt_.get("xin"));
   run_forward(false, tag);
 }
 
@@ -353,39 +236,39 @@ void Engine::clean_pass(const int* ids_host, int n, int past, int pos0, const ch
 void Engine::run_forward(bool head, const char* tag) {
   static const char* path = getenv("FLUNG_DUMP");
   static const char* at = getenv("FLUNG_DUMP_AT");
+  static const bool profile = getenv("FLUNG_PROFILE") != nullptr;
   static bool done = false;
-  if (path && !done && strcmp(at ? at : "prefill0", tag) == 0) {
+  if (path && !done && rt_.frozen() && strcmp(at ? at : "prefill0", tag) == 0) {
     FILE* f = fopen(path, "wb");
     if (!f) throw std::runtime_error(std::string("cannot write ") + path);
-    forward(true, f);
+    rt_.set_probe(f);
+    trunk(true, true);
+    rt_.set_probe(nullptr);
     fclose(f);
     done = true;
     return;
   }
-  run_graph(head);
+  trunk(head, profile && head);
 }
 
-namespace {
-void read_exact(FILE* f, void* dst, size_t bytes, const char* what) {
-  if (fread(dst, 1, bytes, f) != bytes) throw std::runtime_error(std::string("short read: ") + what);
-}
-}  // namespace
-
-void Engine::draw_noise(float* dst, int n, const GenConfig& cfg, unsigned& draw, FILE* noise_f) {
+void Engine::draw_noise(Tensor& dst, int n, const GenConfig& cfg, unsigned& draw, FILE* noise_f) {
   if (noise_f) {
     std::vector<float> buf(static_cast<size_t>(BLK) * D, 0.f);
     if (fread(buf.data(), sizeof(float), static_cast<size_t>(n) * D, noise_f) != static_cast<size_t>(n) * D)
       throw std::runtime_error("noise file exhausted at draw " + std::to_string(draw));
-    CK(cudaMemcpyAsync(dst, buf.data(), buf.size() * sizeof(float), cudaMemcpyHostToDevice, st_));
-    CK(cudaStreamSynchronize(st_));
+    CK(cudaMemcpyAsync(dst.p, buf.data(), buf.size() * sizeof(float), cudaMemcpyHostToDevice, rt_.main_stream()));
+    CK(cudaStreamSynchronize(rt_.main_stream()));
   } else {
-    noise(dst, cfg.seed, draw, st_);
+    rt_.op<Noise>("noise")(dst, cfg.seed, draw);
   }
   draw++;
 }
 
 std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig& cfg, unsigned& draw, int& nfe,
                                       GenResult& res, Io& io) {
+  static const bool profile = getenv("FLUNG_PROFILE") != nullptr;
+  const cudaStream_t st = rt_.main_stream();
+  Tensor &x = rt_.get("x"), &x0 = rt_.get("x0"), &z = rt_.get("z"), &xin = rt_.get("xin");
   const size_t nd = static_cast<size_t>(n) * D;
   std::vector<float> hbuf;
   int forced_steps = 0;
@@ -398,63 +281,57 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
     read_exact(io.force, forced_ids.data(), n * sizeof(int), "force ids");
     hbuf.assign(static_cast<size_t>(BLK) * D, 0.f);
   } else {
-    draw_noise(x_, n, cfg, draw, io.noise);
+    draw_noise(x, n, cfg, draw, io.noise);
   }
-  CK(cudaMemsetAsync(x0_, 0, sizeof(float) * BLK * D, st_));  // hint = 0
+  CK(cudaMemsetAsync(x0.p, 0, sizeof(float) * BLK * D, st));  // hint = 0
   std::vector<int> ids(n), prev;
   std::vector<int> cnt(BLK);
   int unchanged = 0;
   const int nsteps = io.force ? forced_steps : cfg.steps;
+  // The arrival noise of step i does not depend on the forward: draw it on a side stream (WeaveLayer 3.5).
+  const bool overlap = !io.force && !io.noise;
   for (int i = 0; i < nsteps; i++) {
     const double* sc = &sched_[i * 5];  // t, s, t_next, a, std
     if (io.force) {
       read_exact(io.force, hbuf.data(), nd * sizeof(float), "force x_in");
-      CK(cudaMemcpyAsync(x_, hbuf.data(), hbuf.size() * sizeof(float), cudaMemcpyHostToDevice, st_));
-      CK(cudaStreamSynchronize(st_));
+      CK(cudaMemcpyAsync(x.p, hbuf.data(), hbuf.size() * sizeof(float), cudaMemcpyHostToDevice, st));
+      CK(cudaStreamSynchronize(st));
       read_exact(io.force, hbuf.data(), nd * sizeof(float), "force hint");
-      CK(cudaMemcpyAsync(x0_, hbuf.data(), hbuf.size() * sizeof(float), cudaMemcpyHostToDevice, st_));
-      backtrack(x_, z_, x0_, xin_, 1.f, 0.f, n, st_);  // just packs [x | hint]; z_ is finite (zeroed)
+      CK(cudaMemcpyAsync(x0.p, hbuf.data(), hbuf.size() * sizeof(float), cudaMemcpyHostToDevice, st));
+      rt_.op<Backtrack>("backtrack")(x, z, x0, xin, 1.f, 0.f, n);  // just packs [x | hint]; z is finite (zeroed)
     } else {
-      draw_noise(z_, n, cfg, draw, io.noise);
-      backtrack(x_, z_, x0_, xin_, static_cast<float>(sc[3]), static_cast<float>(sc[4]), n, st_);
+      draw_noise(z, n, cfg, draw, io.noise);
+      rt_.op<Backtrack>("backtrack")(x, z, x0, xin, static_cast<float>(sc[3]), static_cast<float>(sc[4]), n);
+    }
+    const bool side = overlap && i < cfg.steps - 1;  // the last step returns before its arrival draw
+    if (side) {
+      rt_.fork("noise");
+      draw_noise(z, n, cfg, draw, nullptr);
+      rt_.fork_end();
     }
     set_params(n, past, pos0, mod_ + static_cast<size_t>(i) * L_ * 6 * D);
     if (io.steps) {
-      CK(cudaStreamSynchronize(st_));
-      std::vector<float> xin(nd);
-      CK(cudaMemcpy(xin.data(), x_, nd * sizeof(float), cudaMemcpyDeviceToHost));
+      CK(cudaStreamSynchronize(st));
+      std::vector<float> xh(nd);
+      CK(cudaMemcpy(xh.data(), x.p, nd * sizeof(float), cudaMemcpyDeviceToHost));
       const int hdr[3] = {res.blocks, i, n};
       fwrite(hdr, sizeof(int), 3, io.steps);
-      fwrite(xin.data(), sizeof(float), nd, io.steps);
+      fwrite(xh.data(), sizeof(float), nd, io.steps);
     }
+    if (profile) rt_.profile_begin();
     run_forward(true, res.blocks == 0 && i == 0 ? "b0s0" : "denoise");
-    static const bool profile = getenv("FLUNG_PROFILE") != nullptr;
-    cudaEvent_t e0, e1;
-    if (profile) {
-      CK(cudaEventCreate(&e0));
-      CK(cudaEventCreate(&e1));
-      CK(cudaEventRecord(e0, st_));
-    }
-    clean_estimate(logits_, head_bias_, V_, cfg.temperature, cfg.top_p, argmax_, kidx_, kw_, kcnt_, kcap_, embed_, x0_, ckey_, st_);
-    if (profile) {
-      float ms = 0;
-      CK(cudaEventRecord(e1, st_));
-      CK(cudaEventSynchronize(e1));
-      CK(cudaEventElapsedTime(&ms, e0, e1));
-      prof_ms_["sampler"] += ms;
-      CK(cudaEventDestroy(e0));
-      CK(cudaEventDestroy(e1));
-    }
-    CK(cudaMemcpyAsync(ids_host_, argmax_, n * sizeof(int), cudaMemcpyDeviceToHost, st_));
-    CK(cudaMemcpyAsync(cnt_host_, kcnt_, BLK * sizeof(int), cudaMemcpyDeviceToHost, st_));
-    CK(cudaStreamSynchronize(st_));
+    estimate(cfg);
+    if (profile) rt_.profile_end();
+    CK(cudaMemcpyAsync(ids_host_, rt_.get("argmax").p, n * sizeof(int), cudaMemcpyDeviceToHost, st));
+    CK(cudaMemcpyAsync(cnt_host_, rt_.get("nucleus.count").p, BLK * sizeof(int), cudaMemcpyDeviceToHost, st));
+    CK(cudaStreamSynchronize(st));
     std::copy(ids_host_, ids_host_ + n, ids.begin());
     std::copy(cnt_host_, cnt_host_ + BLK, cnt.begin());
     if (io.steps) {
-      std::vector<float> x0(nd);
-      CK(cudaMemcpy(x0.data(), x0_, nd * sizeof(float), cudaMemcpyDeviceToHost));
+      std::vector<float> x0h(nd);
+      CK(cudaMemcpy(x0h.data(), x0.p, nd * sizeof(float), cudaMemcpyDeviceToHost));
       fwrite(ids.data(), sizeof(int), n, io.steps);
-      fwrite(x0.data(), sizeof(float), nd, io.steps);
+      fwrite(x0h.data(), sizeof(float), nd, io.steps);
     }
     nfe++;
     for (int r = 0; r < n; r++) {
@@ -465,14 +342,15 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
     if (!prev.empty()) unchanged = ids == prev ? unchanged + 1 : 0;
     if (i == cfg.steps - 1) return ids;
     prev = ids;
+    if (side) rt_.wait("noise");  // before an early stop too: the next block draws into z again
     if (cfg.stable_stop && unchanged >= cfg.stable_stop) {
       if (io.noise && fseeko(io.noise, static_cast<off_t>(nd * sizeof(float)), SEEK_CUR) != 0)
         throw std::runtime_error("noise file seek failed");
-      draw++;  // preserve RNG stream alignment without launching dead noise + arrival kernels
+      draw += !side;  // the RNG stream counts the arrival draw; a side draw already did
       return ids;
     }
-    draw_noise(z_, n, cfg, draw, io.noise);
-    arrival(x_, x0_, z_, static_cast<float>(sc[2]), st_);
+    if (!side) draw_noise(z, n, cfg, draw, io.noise);
+    rt_.op<Arrival>("arrival")(x, x0, z, static_cast<float>(sc[2]));
   }
   return io.force ? forced_ids : ids;
 }
@@ -493,6 +371,7 @@ GenResult Engine::generate(const std::vector<int>& prompt, const GenConfig& cfg)
   io.noise = open(cfg.noise_file, "rb");
   io.force = open(cfg.force_file, "rb");
   io.steps = open(cfg.step_dump, "wb");
+  const cudaStream_t st = rt_.main_stream();
 
   auto t0 = Clock::now();
   int past = 0;
@@ -502,7 +381,7 @@ GenResult Engine::generate(const std::vector<int>& prompt, const GenConfig& cfg)
     past += end - start;
     start = end;
   }
-  CK(cudaStreamSynchronize(st_));
+  CK(cudaStreamSynchronize(st));
   res.prefill_ms = ms_since(t0);
 
   t0 = Clock::now();
@@ -518,7 +397,7 @@ GenResult Engine::generate(const std::vector<int>& prompt, const GenConfig& cfg)
     clean_pass(ids.data(), n, past, pad + past, "commit");
     past += n;
   }
-  CK(cudaStreamSynchronize(st_));
+  CK(cudaStreamSynchronize(st));
   res.decode_ms = ms_since(t0);
   for (FILE* f : {io.noise, io.force, io.steps})
     if (f) fclose(f);

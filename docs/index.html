@@ -567,7 +567,7 @@
 <li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>, <code>gemm_a4.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant, int8 activations, or SVDQ's int4 activations plus low-rank branch). <code>src/head.cu</code>: the int8 output head.</li>
 <li><code>src/attn.cu</code>: flash attention with fp16 or fp8 KV. <code>src/ops.cu</code>: adaLN/LN, QK-RMSNorm + RoPE, SwiGLU, residual gates.</li>
 <li><code>src/sampler.cu</code>: Philox noise, SDE backtrack, sparse top-p clean estimate that opens only the vocabulary chunks it needs, with dense fallback.</li>
-<li><code>src/engine.cu</code>: loading, the forward pass as CUDA graphs, and the generation loop. <code>src/main.cpp</code> builds the <code>flung_engine</code> binary.</li>
+<li><code>src/engine.cu</code>: the model as a plain list of steps, and the generation loop. <code>src/flung_ops.h</code> wraps each GPU program as one step, <code>src/rt/</code> runs the steps and records them as CUDA graphs, and <code>src/weights.cpp</code> loads the engine file. <code>src/main.cpp</code> builds the <code>flung_engine</code> binary.</li>
 </ul>
 </section>
 
