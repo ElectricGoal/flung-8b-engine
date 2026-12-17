@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import os
 import struct
@@ -40,6 +41,11 @@ def test_packing():
     c7 = 3 * 8 + 1
     want = [q4[col, k0], q4[col, k0 + 8], q4[c7, k0], q4[c7, k0 + 8], q4[col, k0 + 1], q4[col, k0 + 9], q4[c7, k0 + 1], q4[c7, k0 + 9]]
     assert nib == [int(x) for x in want], (nib, want)
+    # W4A4 fragments: every lane's b0..b15 per the PTX m16n8k64 layout (rows tq*8 + i, then + 32; column g)
+    raw = cv.pack_a4(q4).view(n // 32, k // 128, 32, 2, 4, 8).numpy()  # NB kt lane ks nf bytes
+    for lane, ks, nf, i in itertools.product(range(32), range(2), range(4), range(16)):
+        code = (raw[2, 1, lane, ks, nf, i // 2] >> (4 * (i & 1))) & 15
+        assert code == q4[64 + nf * 8 + lane // 4, 128 + ks * 64 + (lane % 4) * 8 + (i & 7) + 32 * (i >= 8)]
     print("packing ok")
 
 
@@ -51,6 +57,16 @@ def test_quant():
         e = float((cv.dequant(q, s, m) - w).norm() / w.norm())
         assert e < tol, (bits, e)
         print(f"rtn{bits} relerr {e:.4f}")
+    # zero / constant / tiny-range groups must never underflow fp16 scale to 0 or produce NaN
+    w_edge = torch.randn(16, 256) * 0.02
+    w_edge[0, :128] = 0.0
+    w_edge[1, :128] = 1e-6
+    w_edge[2, :128] = torch.linspace(0.0, 1e-6, 128)
+    for bits in (4, 8):
+        q, s, m = cv.quantize_rtn(w_edge, bits)
+        assert (s > 0).all(), f"zero fp16 scale in rtn{bits}"
+        dq = cv.dequant(q, s, m)
+        assert torch.isfinite(dq).all() and (dq[0, :128] == 0).all(), f"non-finite or non-zero dq in rtn{bits}"
 
 
 def import_reference(model_dir: str):
@@ -152,6 +168,8 @@ def test_engine(model_dir: str, eng_path: str, layers=(0, 17, 33)):
     # 5. quantized linears decode to RTN dequant of the source
     for name in (f"blocks.{i}.attn.qkv", "self_cond_proj"):
         meta = eng.h["linears"][name]
+        if "abits" in meta:
+            continue  # W4A4 + low rank: fitted to the output, checked by tests/test_gemm_a4.cu
         n, k, bits = meta["N"], meta["K"], meta["bits"]
         q = cv.unpack_frags(eng.get(f"{name}.qweight").reshape(-1), n, k, bits)
         wq = cv.dequant(q, eng.get(f"{name}.scale"), eng.get(f"{name}.min"))

@@ -24,6 +24,7 @@ __global__ void __launch_bounds__(WARPS * 32)
   __shared__ __align__(16) half sk[NBUF][KT * HD];
   __shared__ __align__(16) half sv[NBUF][KT * HD];
   __shared__ __align__(16) uint8_t raw[FP8 ? 2 : 1][2][FP8 ? KT * HD : 16];
+  __shared__ __align__(16) int8_t raw_exp[FP8 ? 2 : 1][2][FP8 ? KT : 16];
   const T* Kc = static_cast<const T*>(Kc_);
   const T* Vc = static_cast<const T*>(Vc_);
   const int h = blockIdx.x, q0 = blockIdx.y * QT;
@@ -32,15 +33,20 @@ __global__ void __launch_bounds__(WARPS * 32)
   const half* q = Q + (static_cast<size_t>(h) * BLK + q0) * HD;
   const T* k = Kc + static_cast<size_t>(h) * cap * HD;
   const T* v = Vc + static_cast<size_t>(h) * cap * HD;
+  // fp8 row exponents follow the [NH][cap][64] codes (kv_layer_bytes)
+  const int8_t* kexp = reinterpret_cast<const int8_t*>(Kc + static_cast<size_t>(NH) * cap * HD) + static_cast<size_t>(h) * cap;
+  const int8_t* vexp = reinterpret_cast<const int8_t*>(Vc + static_cast<size_t>(NH) * cap * HD) + static_cast<size_t>(h) * cap;
 
   for (int i = tid; i < QT * 8; i += WARPS * 32) cp_async16(sq + swz(i >> 3, i & 7), q + i * 8);
   auto load_kv = [&](int buf, int t0) {
-    if constexpr (FP8) {  // 16 B = 16 elements; rows are 64 B
+    if constexpr (FP8) {  // 16 B = 16 elements; rows are 64 B; exponents are 64 B (4 x 16 B)
       for (int i = tid; i < KT * 4; i += WARPS * 32) {
         const size_t off = static_cast<size_t>(t0) * HD + i * 16;
         cp_async16(raw[buf][0] + i * 16, k + off);
         cp_async16(raw[buf][1] + i * 16, v + off);
       }
+      if (tid < 4) cp_async16(raw_exp[buf][0] + tid * 16, kexp + t0 + tid * 16);
+      else if (tid < 8) cp_async16(raw_exp[buf][1] + (tid - 4) * 16, vexp + t0 + (tid - 4) * 16);
     } else {
       for (int i = tid; i < KT * 8; i += WARPS * 32) {
         const size_t off = static_cast<size_t>(t0 + (i >> 3)) * HD + (i & 7) * 8;
@@ -49,15 +55,14 @@ __global__ void __launch_bounds__(WARPS * 32)
       }
     }
   };
-  // fp8 row exponents follow the [NH][cap][64] codes (kv_layer_bytes)
-  const int8_t* kexp = reinterpret_cast<const int8_t*>(Kc + static_cast<size_t>(NH) * cap * HD) + static_cast<size_t>(h) * cap;
-  const int8_t* vexp = reinterpret_cast<const int8_t*>(Vc + static_cast<size_t>(NH) * cap * HD) + static_cast<size_t>(h) * cap;
-  auto widen = [&](int buf, int t0) {  // raw e4m3 * 2^e -> fp16 swizzled tiles (8 elements per 16 B chunk)
+  auto widen = [&](int buf) {  // raw e4m3 * 2^e -> fp16 swizzled tiles (8 elements per 16 B chunk)
     for (int i = tid; i < KT * 8; i += WARPS * 32) {
       const int r = i >> 3, c = i & 7;
 #pragma unroll
       for (int m = 0; m < 2; m++) {
-        const half2 sc2 = __float2half2_rn(ldexpf(1.f, (m ? vexp : kexp)[t0 + r]));
+        const int e = static_cast<int>(raw_exp[buf][m][r]);  // in [-24, 7]
+        const uint32_t h16 = e >= -14 ? static_cast<uint32_t>((e + 15) << 10) : (1u << (e + 24));
+        const half2 sc2 = u2h(h16 | (h16 << 16));
         const uint2 src = *reinterpret_cast<const uint2*>(raw[buf][m] + r * HD + c * 8);
         const uint32_t w[2] = {src.x, src.y};
         uint4 dst;
@@ -87,7 +92,7 @@ __global__ void __launch_bounds__(WARPS * 32)
     cp_wait<1>();
     __syncthreads();
     if constexpr (FP8) {
-      widen(t & 1, t * KT);
+      widen(t & 1);
       __syncthreads();
     }
     if (t == 0) {

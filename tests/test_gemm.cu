@@ -1,4 +1,6 @@
 // Checks gemm() against tests/make_gemm_case.py output: test_gemm case.bin [splits] [acc16] [a8]
+// (a8 with an 8-bit case: head_a8, splits 1, plus its chunk max keys with a zero bias)
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include "../src/common.h"
@@ -20,13 +22,18 @@ int main(int argc, char** argv) {
   CK(cudaMemcpy(da, a.data(), na, cudaMemcpyHostToDevice)); CK(cudaMemcpy(dw, w.data(), nw, cudaMemcpyHostToDevice));
   QLinear L{n, k, bits, acc16, (const uint8_t*)dw, (const half*)ds, (const half*)dm};
   int8_t* qa; float* sa; int* ag;
-  CK(cudaMalloc(&qa, 128ull * k)); CK(cudaMalloc(&sa, 512)); CK(cudaMalloc(&ag, 128ull * k / 128 * 4));
+  CK(cudaMalloc(&qa, 128ull * k)); CK(cudaMalloc(&sa, 128ull * k / 128 * 4)); CK(cudaMalloc(&ag, 128ull * k / 128 * 4));
+  const bool head = a8 && bits == 8;
+  const int nc = n / VCHUNK;
+  unsigned long long* ck; float* bias;
+  CK(cudaMalloc(&ck, 128ull * nc * 8)); CK(cudaMalloc(&bias, n * 4)); CK(cudaMemset(bias, 0, n * 4));
   auto run = [&] {
     if (!a8) return gemm((const half*)da, L, dc, splits, 0);
     quant_act((const half*)da, k, qa, sa, ag, 0);
-    gemm_a8(qa, sa, ag, L, dc, splits, 0);
+    if (head) head_a8(qa, sa, ag, L, bias, dc, ck, 0);
+    else gemm_a8(qa, sa, ag, L, dc, splits, 0);
   };
-  run();
+  for (int i = 0; i < 2000; i++) run();  // warm up until the GPU clock is at its load level
   CK(cudaDeviceSynchronize());
   cudaEvent_t e0, e1; cudaEventCreate(&e0); cudaEventCreate(&e1);
   cudaEventRecord(e0); for (int i = 0; i < 20; i++) run(); cudaEventRecord(e1);
@@ -38,6 +45,16 @@ int main(int argc, char** argv) {
     err += (v - c[i]) * (v - c[i]); ref += c[i] * c[i]; maxe = fmax(maxe, fabs(v - c[i]));
   }
   double rel = sqrt(err / ref);
+  if (head) {  // key = (ordered bits of the chunk max) << 32 | ~(its first index)
+    std::vector<unsigned long long> key(128ull * nc);
+    CK(cudaMemcpy(key.data(), ck, key.size() * 8, cudaMemcpyDeviceToHost));
+    for (int r = 0; r < 128; r++)
+      for (int c = 0; c < nc; c++) {
+        const float* row = &got[(size_t)r * n + c * VCHUNK];
+        const int i = int(std::max_element(row, row + VCHUNK) - row) + c * VCHUNK;
+        if (0xffffffffu - uint32_t(key[(size_t)r * nc + c]) != uint32_t(i)) { printf("ckey mismatch row %d chunk %d\n", r, c); return 1; }
+      }
+  }
   printf("a8=%d acc16=%d N=%d K=%d bits=%d splits=%d rel=%.2e maxabs=%.2e  %.3f ms  %.1f TFLOPS\n", a8, acc16, n, k, bits, splits, rel, maxe, ms, 2.0 * 128 * n * k / ms / 1e9);
-  return rel < (a8 ? 2e-2 : acc16 ? 3e-3 : 1e-3) ? 0 : 1;  // a8: per-token int8 A error
+  return rel < (a8 ? 2e-2 : acc16 ? 3e-3 : 1e-3) ? 0 : 1;  // a8: per-group int8 A error
 }

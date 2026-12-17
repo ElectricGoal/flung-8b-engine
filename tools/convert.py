@@ -4,6 +4,7 @@
 Streams tensor by tensor with plain reads; peak RSS is reported in RESULTS.md.
 Format: see PLAN.md "Engine weight format". Usage:
   python tools/convert.py models/flung-8b out/flung8b.eng [--recipe recipe.json] [--gptq golden/quant/gptq]
+      [--svdq out/svdq --svdq-ops attn.qkv,attn.proj,mlp.0,mlp.2]
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ MAGIC = b"FLUNGENG"
 VERSION = 1
 ALIGN = 256
 GROUP = 128
+FP16_MIN_SCALE = 2.0**-24  # smallest positive fp16 subnormal (~5.96e-8); 1e-8 underflows to 0 in fp16
 STEPS_SETS = (32, 64)
 # sampler constants from generation_flung.py (fixed, as trained)
 T_MIN, SDE_GAMMA = 0.01, 5.0
@@ -59,7 +61,7 @@ def quantize_rtn(w: torch.Tensor, bits: int):
     g = w.view(n, k // GROUP, GROUP)
     lo, hi = g.amin(-1), g.amax(-1)
     qmax = (1 << bits) - 1
-    s = ((hi - lo) / qmax).clamp(min=1e-8).half()
+    s = ((hi - lo) / qmax).clamp(min=FP16_MIN_SCALE).half()
     m = lo.half()
     q = torch.round((g - m.float()[..., None]) / s.float()[..., None]).clamp(0, qmax).to(torch.uint8)
     return q.view(n, k), s.t().contiguous(), m.t().contiguous()
@@ -89,6 +91,13 @@ def pack_frags(v: torch.Tensor, bits: int) -> torch.Tensor:
     x = x.reshape(n // 32, k // 32, 32, 4, 2, 2, 2)  # .. w fb kh e
     x = x.permute(0, 1, 2, 3, 6, 4, 5).reshape(-1, 2).to(torch.int32)  # .. w e fb kh -> nibble pairs
     return (x[:, 0] | (x[:, 1] << 4)).to(torch.uint8)
+
+
+def pack_a4(q: torch.Tensor) -> torch.Tensor:
+    """[N, K] uint4 codes -> m16n8k64 B fragments (src/gemm_a4.cu): 4 consecutive k per 16-bit unit, lowest k lowest."""
+    g = q.reshape(q.shape[0], -1, 4).to(torch.int32)
+    units = g[..., 0] | g[..., 1] << 4 | g[..., 2] << 8 | g[..., 3] << 12
+    return pack_frags(units.to(torch.int16), 16)
 
 
 def unpack_frags(buf: torch.Tensor, n: int, k: int, bits: int) -> torch.Tensor:
@@ -175,7 +184,7 @@ def linear_bits(name: str, recipe: dict) -> int:
     raise KeyError(name)
 
 
-def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict):
+def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict, svdq: "Svdq"):
     """Ordered list of (name, dtype, shape, nbytes) plus linear metadata."""
     d, L, V = cfg["d_model"], cfg["depth"], cfg["vocab_size"]
     tensors, linears = [], {}
@@ -186,7 +195,20 @@ def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict):
 
     def add_linear(name, n, k):
         bits = linear_bits(name, recipe)
-        assert n % 32 == 0 and k % GROUP == 0, (name, n, k)
+        assert n % 128 == 0 and k % GROUP == 0, (name, n, k)
+        if svdq.has(name):
+            abits, r = svdq.shape(name)
+            g = 64 if abits == 4 else GROUP
+            linears[name] = {"bits": 4, "abits": abits, "N": n, "K": k, "group": g, "rank": r}
+            add(f"{name}.qweight", "u8", [n * k // 2])
+            add(f"{name}.scale", "f16", [k // g, n])
+            add(f"{name}.min", "f16", [k // g, n])
+            if abits == 4:
+                add(f"{name}.inv_smooth", "f32", [k])
+            if r:
+                add(f"{name}.down", "u8", [-(-r // 128) * 128 * k * 2])
+                add(f"{name}.up", "u8", [n * r * 2])
+            return
         linears[name] = {"bits": bits, "N": n, "K": k, "group": GROUP}
         add(f"{name}.qweight", "u8", [n * k * bits // 8])
         if bits < 16:
@@ -251,6 +273,8 @@ class Gptq:
 
     def __init__(self, path: str | None):
         self.path = path
+        self._layer: int | None = None
+        self._data: dict[str, torch.Tensor] | None = None
 
     def get(self, name: str):
         m = re.fullmatch(r"blocks\.(\d+)\.(attn\.qkv|attn\.proj|mlp\.0|mlp\.2)", name)
@@ -258,14 +282,63 @@ class Gptq:
             return None
         from safetensors.torch import load_file
 
-        t = load_file(os.path.join(self.path, f"L{int(m.group(1)):02d}.safetensors"))
+        layer = int(m.group(1))
+        if self._layer != layer:
+            self._data = load_file(os.path.join(self.path, f"L{layer:02d}.safetensors"))
+            self._layer = layer
+        t = self._data
         q, sc, z = (t[f"{m.group(2)}.weight.{k}"] for k in ("q", "scale", "zero"))
         s = sc.t().contiguous()
         return q.contiguous(), s, (-(z.float()) * s.float().t()).t().half().contiguous()
 
 
-def convert_linear(w: Writer, st: SafeTensors, name: str, meta: dict, src: str, gptq: Gptq):
+class Svdq:
+    """4-bit + low-rank linears from ref/svdq_run.py (L{ii}.safetensors) for the ops in `ops`."""
+
+    def __init__(self, path: str | None, ops: str):
+        self.path, self.ops = path, ops.split(",")
+
+    def _find(self, name: str):
+        m = re.fullmatch(r"blocks\.(\d+)\.(.+)", name)
+        if self.path and m and m.group(2) in self.ops:
+            return os.path.join(self.path, f"L{int(m.group(1)):02d}.safetensors"), m.group(2)
+        return None
+
+    def has(self, name: str) -> bool:
+        return self._find(name) is not None
+
+    def get(self, name: str, key: str) -> torch.Tensor:
+        from safetensors import safe_open
+
+        path, op = self._find(name)
+        with safe_open(path, framework="pt") as f:
+            return f.get_tensor(f"{op}.{key}")
+
+    def shape(self, name: str) -> tuple[int, int]:
+        """(activation bits, rank); weight groups of 64 mean the W4A4 format, 128 the W4A8 one."""
+        group = self.get(name, "q").shape[1] // self.get(name, "scale").shape[1]
+        return {64: 4, GROUP: 8}[group], self.get(name, "down").shape[0]
+
+
+def svdq_tensors(q, scale, zero, smooth, down, up) -> dict[str, torch.Tensor]:
+    """Engine tensors of one ref/svdq.py linear; w = q * s + m with m = -zero * scale, as for GPTQ."""
+    s, r, a4 = scale.float(), down.shape[0], scale.shape[1] * 64 == q.shape[1]
+    assert r % 64 == 0, f"rank {r} must be a multiple of 64"
+    out = {"qweight": pack_a4(q) if a4 else pack_frags(q, 4), "scale": s.t().half().contiguous(), "min": (-zero.float() * s).t().half().contiguous()}
+    if a4:
+        out["inv_smooth"] = 1.0 / smooth.float()
+    if r:
+        pad = torch.zeros(-r % 128, down.shape[1], dtype=torch.float16)
+        out |= {"down": pack_frags(torch.cat([down.half(), pad]), 16), "up": pack_frags(up.half(), 16)}
+    return out
+
+
+def convert_linear(w: Writer, st: SafeTensors, name: str, meta: dict, src: str, gptq: Gptq, svdq: Svdq):
     bits = meta["bits"]
+    if "abits" in meta:
+        for k, t in svdq_tensors(*(svdq.get(name, k) for k in ("q", "scale", "zero", "smooth", "down", "up"))).items():
+            w.put(f"{name}.{k}", t)
+        return float("nan")  # fitted to the output, not to the weight: see the svdq run's report.jsonl
     wt = st.get(src)
     if bits == 16:
         w.put(f"{name}.qweight", pack_frags(wt.half(), 16))
@@ -285,6 +358,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--recipe", help="json {linear name or regex: bits}")
     ap.add_argument("--gptq", help="dir with the GPTQ codes L{ii}.safetensors (used for 4-bit trunk linears)")
+    ap.add_argument("--svdq", help="dir with the 4-bit + low-rank linears of ref/svdq_run.py")
+    ap.add_argument("--svdq-ops", default="attn.qkv,attn.proj,mlp.0,mlp.2", help="which trunk linears use --svdq")
     ap.add_argument("--layers", type=int, default=None, help="debug: only convert this many blocks")
     args = ap.parse_args()
     torch.set_num_threads(os.cpu_count() or 8)
@@ -294,15 +369,15 @@ def main():
     if args.layers:
         cfg["depth"] = args.layers
     recipe = json.load(open(args.recipe)) if args.recipe else {}
-    gptq = Gptq(args.gptq)
-    tensors, linears = plan_tensors(cfg, st, recipe)
+    gptq, svdq = Gptq(args.gptq), Svdq(args.svdq, args.svdq_ops)
+    tensors, linears = plan_tensors(cfg, st, recipe, svdq)
     w = Writer(args.out, {"config": cfg, "linears": linears, "group": GROUP, "steps_sets": list(STEPS_SETS)}, tensors)
     L, d = cfg["depth"], cfg["d_model"]
 
     e = st.get("embed_table.weight")
     w.put("embed", (F.normalize(e, dim=-1) * cfg["embed_scale"]).half())
     del e
-    print("self_cond_proj relerr", convert_linear(w, st, "self_cond_proj", linears["self_cond_proj"], "self_cond_proj.weight", gptq), flush=True)
+    print("self_cond_proj relerr", convert_linear(w, st, "self_cond_proj", linears["self_cond_proj"], "self_cond_proj.weight", gptq, svdq), flush=True)
     w.put("self_cond_proj.bias", st.get("self_cond_proj.bias"))
 
     conds = time_conditions(st)
@@ -313,7 +388,7 @@ def main():
         errs = []
         for lin in ("attn.qkv", "attn.proj", "mlp.0", "mlp.2"):
             name = f"blocks.{i}.{lin}"
-            errs.append(convert_linear(w, st, name, linears[name], f"{name}.weight", gptq))
+            errs.append(convert_linear(w, st, name, linears[name], f"{name}.weight", gptq, svdq))
         for k, c in conds.items():
             rows = modulation_rows(st, i, c)
             assert rows.abs().max() < 6e4, "modulation exceeds fp16 range"
@@ -323,7 +398,7 @@ def main():
         w.put(f"mod.s{steps}", mods[f"s{steps}"])
         w.put(f"sched.s{steps}", torch.tensor(schedule(steps), dtype=torch.float64))
     w.put("mod.clean", mods["clean"])
-    print("head relerr", convert_linear(w, st, "output_head.proj", linears["output_head.proj"], "output_head.proj.weight", gptq), flush=True)
+    print("head relerr", convert_linear(w, st, "output_head.proj", linears["output_head.proj"], "output_head.proj.weight", gptq, svdq), flush=True)
     w.put("output_head.bias", st.get("output_head.proj.bias"))
     w.close()
     print("wrote", args.out, os.path.getsize(args.out) / 1e9, "GB")

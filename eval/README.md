@@ -1,6 +1,6 @@
 # eval/ — FLUNG 8B accuracy / speed harness
 
-`python eval/run_eval.py --backend {ref|cmd} --task {gsm8k|humaneval} [--steps 32] [--seeds 1973,1974,1975]`
+`python eval/run_eval.py --backend {ref|cmd} --task {gsm8k|humaneval|mbpp|svamp} [--steps 32] [--seeds 1973,1974,1975]`
 
 - **gsm8k**: first 200 of `openai/gsm8k` main/test; prompt = question + "Please reason step by step,
   and put your final answer within \boxed{}."; score = last `\boxed{}` number (else last number) == gold
@@ -10,6 +10,8 @@
   `code + test + check(entry_point)` in a sandbox: `python -I`, empty env, temp cwd, rlimits
   (2 GB AS, 10 s CPU, 1 MB files, 64 procs), own session, no network namespace via `unshare -rn`
   when available, 10 s wall timeout.
+- **mbpp**: first 200 of `google-research-datasets/mbpp` sanitized/test; the prompt shows the tests, scored by running them in the same sandbox.
+- **svamp**: first 200 of `ChilleD/SVAMP` test; same prompt and scoring as gsm8k.
 - 3 seeds, defaults stable_stop 4, temperature 0.3, top_p 0.9, max_new_tokens 1024.
 - Output: `eval/results/<tag>.jsonl` (per sample) and a row in `eval/results/summary.jsonl`:
   `acc_per_seed`, `acc_mean`, `acc_sd`, `bar`, `nfe_per_block`, `tok_per_s` (reply tokens / generation
@@ -42,35 +44,25 @@ Response:
 forwards / reply blocks (not counting clean passes), as `generation_flung.generate`. `seconds` optional.
 Peak VRAM is measured by the harness from `nvidia-smi` for the engine's PID.
 
-## Engine results (frozen binary sha256 d875be46…, GSM8K-200 and HumanEval-164, seeds 1973/1974/1975)
-Accuracy is the 3-seed mean (per seed in brackets). Paired = per-problem difference vs gptq s64 (same steps, same task):
-bootstrap 95% CI and sign test p. fwd/blk = mean forward passes per 128-token block. Peak VRAM in MB.
-On main builds (from 295307d) W4A8 is the default: the plain gptq rows here were W4A16 and need `--no-a8` to reproduce; `--a8` is a no-op.
-Reproduce: `python eval/compare.py --task gsm8k|humaneval [--steps 32] gptq <tag>`.
+## Engine results (GPTQ v1, GPTQ v2 and SVDQ)
+Four tasks, 64 steps, 8 seeds (1973-1980). Scores, paired comparisons and speed are in [RESULTS.md](../RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq).
 
-| config | GSM8K | HumanEval | paired HE vs gptq | fwd/blk GSM8K / HE | tok/s GSM8K / HE | peak |
+| weights | tag, seeds 1973-1975 | tag, seeds 1976-1980 | HumanEval | GSM8K | MBPP | SVAMP |
 |---|---|---|---|---|---|---|
-| gptq s64 | 89.50 (89.5/89.5/89.5) | 68.09 (68.9/66.46/68.9) | — | 21.6 / 16.95 | 73.1 / 104.1 | 6976 |
-| gptq_ss6 (stable-stop 6) | 89.50 (90.0/89.0/89.5) | 68.29 (71.34/66.46/67.07) | +0.20 [−1.63, 2.03] p=1.0 | 26.14 / 19.99 | 63.1 / 84.5 | 6976 |
-| gptq --a8 | 88.67 (89.0/87.0/90.0) | 69.51 (68.9/68.9/70.73) | +1.42 [−0.81, 3.86] p=0.66 | 22.6 / 17.43 | 103.7 / 147.8 | 6978 |
-| gptq s32 | 89.50 (89.5/90.0/89.0) | 66.66 (64.63/67.68/67.68) | not paired (different steps) | 17.23 / 13.13 | 88.4 / 123.4 | 6930 |
-| qp_kvfp8 (W8 qkv+proj) | 89.83 (88.0/91.0/90.5) | 66.87 (68.29/67.07/65.24) | −1.22 [−4.67, 2.24] p=0.86 | 21.72 / 17.42 | 74.3 / 99.6 | 6807 |
-| pd_kvfp8 (W8 proj + down 18-33) | 89.67 (87.5/90.5/91.0) | 68.09 (68.9/65.85/69.51) | 0.00 [−2.64, 2.64] p=1.0 | 21.44 / 17.13 | 77.4 / 100.7 | 6427 |
-| w8_ceiling (W8 trunk, kv-fp8, ctx 1024) | not run | 68.90 (69.51/67.68/69.51) | +0.81 [−3.05, 4.88] p=0.73 | — / 15.63 | — / 106.9 | 7803 |
-| original bf16 (`ref` backend, current extraction) | not run | 66.67 (65.24/66.46/68.29) | not paired vs gptq; vs a8 see below | — | — | — |
-| lab bar 64+ES / 32+ES | 87.9 / 88.5 | 70.7 / 70.3 | | | | |
+| GPTQ v1 (default) | `fast_gptq` (RTX 4060) | `l4_head_new` (L4) | 69.21 | 89.19 | 67.69 | 85.38 |
+| GPTQ v2 | `l4_fast_gptq_v2` (L4) | `l4_5s_gptq_v2_new` (L4) | 66.46 | 88.88 | 66.88 | 85.81 |
+| SVDQ | `fast_svdq` (RTX 4060) | `l4_5s_svdq_new` (L4) | 65.40 | 88.62 | 66.56 | 87.75 |
+| original bf16 (official code, L4, 3 seeds) | `ref_bf16_l4` | | 68.90 | not run | not run | not run |
+| lab bar 64+ES | | | 70.7 | 87.9 | | |
 
-GSM8K paired vs gptq: ss6 0.0 [−0.5, 0.5], a8 −0.83 [−2.17, 0.5] p=0.42, qp +0.33 p=0.79, pd +0.17 p=0.79.
-No config differs from gptq beyond the seed spread on either task. All GSM8K results beat the lab bars.
-HumanEval sits 1-4 pts under the lab bar for every config, the W8 trunk and the original bf16 model included, so
-W4 quantization does not explain that gap (harness, prompt or sampling are the likely causes); no reply hit max-new. 1-3 failures per 492 were extraction failures
-(see "HumanEval gap to the lab bar" below; the table's flags use the pre-fix extraction). Mixed-precision recipes (`golden/quant/recipe_qp.json`, `recipe_pd.json`) buy nothing
-measurable on end tasks.
+Reproduce: `python eval/engine_eval.py --bin build/flung_engine --engine out/flung8b_gptq_v2.eng --tag my_v2 --task mbpp --steps 64` (add `--he-all` for HumanEval), then
+`python eval/compare.py --task mbpp l4_head_new l4_5s_gptq_v2_new l4_5s_svdq_new`.
+
+The other files in `results/` are replies of earlier builds and settings. Their tables are in the git history (46b5a20).
 
 ## HumanEval gap to the lab bar (2026-12-09)
-Engine: main build sha256 d3ec2133… (`eval/bin/flung_engine.d3ec2133`), `out/flung8b_gptq.eng`, W4A8 default,
-HE-164 × seeds 1973-1975, s64, ES 4. Its replies are byte-identical to the `gptq --a8` row (492/492), so that row is
-the baseline. Runs: `eval/gap_queue.sh`; failure audit and extraction-only re-scoring: `python eval/he_audit.py <jsonl>`
+A study of prompt, extraction and stop rule, done on the build of 2026-12-09 ("a8" below; 69.72 with the current extraction). HE-164 × seeds 1973-1975, s64, ES 4.
+Runs: `eval/gap_queue.sh`; failure audit and extraction-only re-scoring: `python eval/he_audit.py <jsonl>`
 (output in `results/he_audit.txt`).
 
 **What the lab states** (model card README, generation_config.json, generation_flung.py, paper arXiv 2612.06003):
@@ -120,7 +112,7 @@ run is 1.1-1.4 pt here, so the 3-seed mean has SE ≈ 0.7 and a difference of tw
 is within seed noise (one of our seeds, 70.73, is above the bar), and the W8 gap is about 1.6 SE. Not measured: the lab's
 exact prompt and extraction (not published).
 
-**Our own bf16 reference (2026-12-10)**: HE-164 × 3 seeds gives 66.67 with the current extraction, against 69.72 for a8:
-+3.05 [−0.61, 6.91] p=0.44 for the engine. bf16 is 4 pt under the bar in this harness, so the gap is not quantization.
-Garbled-token failures: 12 for bf16, 6 (plus 3 unclear) for a8, so no sign that the engine has more of them.
-Details: [RESULTS.md](../RESULTS.md#humaneval-engine-vs-the-original-bf16-model); replies: `results/ref_bf16_humaneval_s64.jsonl`.
+**Our own bf16 reference (2026-12-16)**: the original model with its official code, HE-164 × 3 seeds on an L4, gives 68.90 with the
+current extraction. The engine (GPTQ v1) gives 68.90 on the same seeds (0.0 [−3.66, 3.46] p=1.0) and 69.21 over 8 seeds.
+bf16 is 1.8 pt under the bar in this harness, so the gap is not quantization. An earlier bf16 run scored 66.67, which is within noise of this one.
+Details: [RESULTS.md](../RESULTS.md#humaneval-engine-vs-the-original-bf16-model); replies: `results/ref_bf16_l4_humaneval_s64.jsonl`; script: `bf16_humaneval.py`.

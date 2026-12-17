@@ -1,8 +1,8 @@
-// W4A8 GEMM at M = 128: per-token int8 activations x int4 weight codes on int8 tensor cores
+// W4A8 GEMM at M = 128: per-group (128) int8 activations x int4 weight codes on int8 tensor cores
 // (mma.m16n8k32.s8.u8 -> s32, 2x the fp16-accumulate rate on GeForce Ada).
 // Weight codes come straight from the W4 fragment packing (tools/convert.py pack_frags); the k order of
 // the s8 fragment differs from the fp16 one, so quant_act writes activations in the matching order.
-// y[r, n] = sa[r] * sum_g ( s[g, n] * sum_{k in g} a[r, k] q[n, k] + m[g, n] * sum_{k in g} a[r, k] )
+// y[r, n] = sum_g sa[g, r] * ( s[g, n] * sum_{k in g} a[r, k] q[n, k] + m[g, n] * ag[g, r] )
 #include "common.h"
 #include "mma.cuh"
 #include "ops.h"
@@ -10,8 +10,11 @@
 namespace {
 
 constexpr int BM = 128, BN = 128, BK = 128, STAGES = 3, THREADS = 256, WARPS_N = 4;
-constexpr int A_STAGE = BM * BK, B_STAGE = (BN / 32) * (BK / 32) * 512, S_STAGE = BN * 2 * 2;
-constexpr int STAGE = A_STAGE + B_STAGE + S_STAGE;
+constexpr int A_STAGE = BM * BK, B_STAGE = (BN / 32) * (BK / 32) * 512;
+constexpr int S_STAGE = BN * 2 * 2;          // S[128] + Mn[128] fp16 (512 B)
+constexpr int AG_STAGE = BM * sizeof(int);   // Ag[128] int32 (512 B)
+constexpr int SA_STAGE = BM * sizeof(float); // Sa[128] fp32 (512 B)
+constexpr int STAGE = A_STAGE + B_STAGE + S_STAGE + AG_STAGE + SA_STAGE;
 static_assert(BK == GROUP);
 
 // physical k offset (within 32) -> logical position kappa of the s8 fragment (kappa = 4*tq + j (+16))
@@ -20,30 +23,33 @@ __device__ __forceinline__ int kappa_of(int p) {
   return ks * 16 + tq * 4 + j;
 }
 
-// One block per row: sa = absmax/127, a = round(x/sa) in kappa order, Ag = per-128-group sums of a.
-__global__ void quant_act_kernel(const half* __restrict__ x, int K, int8_t* __restrict__ a, float* __restrict__ sa,
-                                 int* __restrict__ ag) {
-  __shared__ float red[32];
-  __shared__ int gs[FF / GROUP + 1];
-  const int r = blockIdx.x, tid = threadIdx.x;
-  const half* xr = x + static_cast<size_t>(r) * K;
-  float mx = 0.f;
-  for (int k = tid; k < K; k += blockDim.x) mx = fmaxf(mx, fabsf(__half2float(xr[k])));
+// One block of 128 threads per (row r, group g): single-pass load, warp-reduced absmax & sum (no atomics),
+// writes kappa-ordered int8 a[r, g*128..], transposed sa[g, r] and ag[g, r].
+__global__ void __launch_bounds__(GROUP)
+    quant_act_kernel(const half* __restrict__ x, int K, int8_t* __restrict__ a, float* __restrict__ sa,
+                     int* __restrict__ ag) {
+  __shared__ float wmax[4];
+  __shared__ int wsum[4];
+  const int g = blockIdx.x, r = blockIdx.y, tid = threadIdx.x;
+  const int lane = tid & 31, warp = tid >> 5;
+  const int k = g * GROUP + tid;
+  const float v = __half2float(x[static_cast<size_t>(r) * K + k]);
+  float mx = fabsf(v);
   for (int o = 16; o; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
-  if ((tid & 31) == 0) red[tid >> 5] = mx;
-  for (int g = tid; g < K / GROUP; g += blockDim.x) gs[g] = 0;
+  if (lane == 0) wmax[warp] = mx;
   __syncthreads();
-  mx = 0.f;
-  for (int i = 0; i < static_cast<int>(blockDim.x) / 32; i++) mx = fmaxf(mx, red[i]);
+  mx = fmaxf(fmaxf(wmax[0], wmax[1]), fmaxf(wmax[2], wmax[3]));
   const float s = mx > 0.f ? mx / 127.f : 1.f, inv = 1.f / s;
-  for (int k = tid; k < K; k += blockDim.x) {
-    const int q = max(-127, min(127, __float2int_rn(__half2float(xr[k]) * inv)));
-    a[static_cast<size_t>(r) * K + (k & ~31) + kappa_of(k & 31)] = static_cast<int8_t>(q);
-    atomicAdd(&gs[k / GROUP], q);
-  }
+  const int q = max(-127, min(127, __float2int_rn(v * inv)));
+  a[static_cast<size_t>(r) * K + (k & ~31) + kappa_of(k & 31)] = static_cast<int8_t>(q);
+  int qs = q;
+  for (int o = 16; o; o >>= 1) qs += __shfl_xor_sync(0xffffffffu, qs, o);
+  if (lane == 0) wsum[warp] = qs;
   __syncthreads();
-  for (int g = tid; g < K / GROUP; g += blockDim.x) ag[r * (K / GROUP) + g] = gs[g];
-  if (tid == 0) sa[r] = s;
+  if (tid == 0) {
+    sa[g * BLK + r] = s;
+    ag[g * BLK + r] = wsum[0] + wsum[1] + wsum[2] + wsum[3];
+  }
 }
 
 __device__ __forceinline__ void imma16832(int (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
@@ -54,14 +60,14 @@ __device__ __forceinline__ void imma16832(int (&c)[4], const uint32_t (&a)[4], u
 }
 
 __global__ void __launch_bounds__(THREADS, 1)
-    gemm_a8_kernel(const int8_t* __restrict__ A, const float* __restrict__ sa, const int* __restrict__ Ag,
+    gemm_a8_kernel(const int8_t* __restrict__ A, const float* __restrict__ Sa, const int* __restrict__ Ag,
                    const uint8_t* __restrict__ W, const half* __restrict__ S, const half* __restrict__ Mn,
                    float* __restrict__ C, int N, int K, int kt_per_split) {
   extern __shared__ __align__(16) uint8_t smem[];
   const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
   const int wm = warp / WARPS_N, wn = warp % WARPS_N, g = lane >> 2, tq = lane & 3;
   const int nb0 = blockIdx.x * (BN / 32);
-  const int KT = K / BK, KB = K / 32, G = K / GROUP;
+  const int KT = K / BK, KB = K / 32;
   const int kt0 = blockIdx.y * kt_per_split, kt1 = min(KT, kt0 + kt_per_split), nkt = kt1 - kt0;
   float* Cout = C + static_cast<size_t>(blockIdx.y) * BM * N;
 
@@ -79,8 +85,12 @@ __global__ void __launch_bounds__(THREADS, 1)
       cp_async16(sb + j * 2048 + c * 16, W + (static_cast<size_t>(nb0 + j) * KB + 4 * kt) * 512 + c * 16);
     }
     half* ss = reinterpret_cast<half*>(sb + B_STAGE);
-    if (tid < BN / 8) cp_async16(ss + tid * 8, S + static_cast<size_t>(kt) * N + nb0 * 32 + tid * 8);
-    else if (tid < BN / 4) cp_async16(ss + BN + (tid - BN / 8) * 8, Mn + static_cast<size_t>(kt) * N + nb0 * 32 + (tid - BN / 8) * 8);
+    int* sag = reinterpret_cast<int*>(sb + B_STAGE + S_STAGE);
+    float* ssa = reinterpret_cast<float*>(sb + B_STAGE + S_STAGE + AG_STAGE);
+    if (tid < 16) cp_async16(ss + tid * 8, S + static_cast<size_t>(kt) * N + nb0 * 32 + tid * 8);
+    else if (tid < 32) cp_async16(ss + BN + (tid - 16) * 8, Mn + static_cast<size_t>(kt) * N + nb0 * 32 + (tid - 16) * 8);
+    else if (tid < 64) cp_async16(sag + (tid - 32) * 4, Ag + static_cast<size_t>(kt) * BM + (tid - 32) * 4);
+    else if (tid < 96) cp_async16(ssa + (tid - 64) * 4, Sa + static_cast<size_t>(kt) * BM + (tid - 64) * 4);
   };
 
   float acc[4][4][4] = {};
@@ -94,7 +104,6 @@ __global__ void __launch_bounds__(THREADS, 1)
     __syncthreads();
     if (it + STAGES - 1 < nkt) load_stage((it + STAGES - 1) % STAGES, kt0 + it + STAGES - 1);
     cp_commit();
-    const int kt = kt0 + it;
     const uint8_t* base = smem + (it % STAGES) * STAGE;
     const uint8_t* sb = base + A_STAGE + wn * 2048;
     int iacc[4][4][4] = {};
@@ -118,21 +127,28 @@ __global__ void __launch_bounds__(THREADS, 1)
         for (int nf = 0; nf < 4; nf++) imma16832(iacc[mf][nf], a, R[nf], R[4 + nf]);
       }
     }
-    // fold this group: acc += s * I + m * Ag
+    // fold this group: acc += sa * (s * I + m * Ag); s/m hoisted outside mf, Ag/Sa read from smem
     const half* ss = reinterpret_cast<const half*>(base + A_STAGE + B_STAGE);
+    const int* sag = reinterpret_cast<const int*>(base + A_STAGE + B_STAGE + S_STAGE);
+    const float* ssa = reinterpret_cast<const float*>(base + A_STAGE + B_STAGE + S_STAGE + AG_STAGE);
+    float2 s2[4], m2[4];
+#pragma unroll
+    for (int nf = 0; nf < 4; nf++) {
+      const int c = wn * 32 + nf * 8 + tq * 2;
+      s2[nf] = __half22float2(*reinterpret_cast<const half2*>(ss + c));
+      m2[nf] = __half22float2(*reinterpret_cast<const half2*>(ss + BN + c));
+    }
 #pragma unroll
     for (int mf = 0; mf < 4; mf++) {
       const int r0 = wm * 64 + mf * 16 + g;
-      const float ag0 = static_cast<float>(__ldg(Ag + r0 * G + kt)), ag1 = static_cast<float>(__ldg(Ag + (r0 + 8) * G + kt));
+      const float sa0 = ssa[r0], sa1 = ssa[r0 + 8];
+      const float ag0 = static_cast<float>(sag[r0]), ag1 = static_cast<float>(sag[r0 + 8]);
 #pragma unroll
       for (int nf = 0; nf < 4; nf++) {
-        const int c = wn * 32 + nf * 8 + tq * 2;
-        const float2 s2 = __half22float2(*reinterpret_cast<const half2*>(ss + c));
-        const float2 m2 = __half22float2(*reinterpret_cast<const half2*>(ss + BN + c));
-        acc[mf][nf][0] += s2.x * static_cast<float>(iacc[mf][nf][0]) + m2.x * ag0;
-        acc[mf][nf][1] += s2.y * static_cast<float>(iacc[mf][nf][1]) + m2.y * ag0;
-        acc[mf][nf][2] += s2.x * static_cast<float>(iacc[mf][nf][2]) + m2.x * ag1;
-        acc[mf][nf][3] += s2.y * static_cast<float>(iacc[mf][nf][3]) + m2.y * ag1;
+        acc[mf][nf][0] += sa0 * (s2[nf].x * static_cast<float>(iacc[mf][nf][0]) + m2[nf].x * ag0);
+        acc[mf][nf][1] += sa0 * (s2[nf].y * static_cast<float>(iacc[mf][nf][1]) + m2[nf].y * ag0);
+        acc[mf][nf][2] += sa1 * (s2[nf].x * static_cast<float>(iacc[mf][nf][2]) + m2[nf].x * ag1);
+        acc[mf][nf][3] += sa1 * (s2[nf].y * static_cast<float>(iacc[mf][nf][3]) + m2[nf].y * ag1);
       }
     }
   }
@@ -140,12 +156,11 @@ __global__ void __launch_bounds__(THREADS, 1)
 #pragma unroll
   for (int mf = 0; mf < 4; mf++) {
     const int row = wm * 64 + mf * 16 + g;
-    const float s0 = sa[row], s1 = sa[row + 8];
 #pragma unroll
     for (int nf = 0; nf < 4; nf++) {
       const int col = nb0 * 32 + wn * 32 + nf * 8 + tq * 2;
-      *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row) * N + col) = make_float2(acc[mf][nf][0] * s0, acc[mf][nf][1] * s0);
-      *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row + 8) * N + col) = make_float2(acc[mf][nf][2] * s1, acc[mf][nf][3] * s1);
+      *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row) * N + col) = make_float2(acc[mf][nf][0], acc[mf][nf][1]);
+      *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row + 8) * N + col) = make_float2(acc[mf][nf][2], acc[mf][nf][3]);
     }
   }
 }
@@ -153,7 +168,11 @@ __global__ void __launch_bounds__(THREADS, 1)
 }  // namespace
 
 void quant_act(const half* x, int K, int8_t* a, float* sa, int* ag, cudaStream_t st) {
-  quant_act_kernel<<<BLK, 256, 0, st>>>(x, K, a, sa, ag);
+  if (K % GROUP != 0) {
+    fprintf(stderr, "quant_act: K=%d must be divisible by %d\n", K, GROUP);
+    exit(1);
+  }
+  quant_act_kernel<<<dim3(K / GROUP, BLK), GROUP, 0, st>>>(x, K, a, sa, ag);
   CK(cudaGetLastError());
 }
 

@@ -21,7 +21,7 @@ class Weights {
   const void* ptr(const std::string& name) const;
   template <class T>
   const T* as(const std::string& name) const { return static_cast<const T*>(ptr(name)); }
-  QLinear linear(const std::string& name) const;
+  QLinear linear(const std::string& name);  // once per name: repacks W4A4 scales in place
   std::vector<double> read_host_f64(const std::string& name) const;
   size_t bytes() const { return bytes_; }
 

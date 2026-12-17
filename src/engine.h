@@ -43,7 +43,6 @@ class Engine {
   };
   void init_forward();
   void trunk(bool head, bool eager);
-  rt::Tensor& lin(const std::string& id, const QLinear& W, int splits, int op, rt::Tensor& x);
   void set_params(int n, int past, int pos0, const half* mod);
   void clean_pass(const int* ids_host, int n, int past, int pos0, const char* tag);
   void run_forward(bool head, const char* tag);
@@ -62,10 +61,11 @@ class Engine {
   const float *scp_bias_ = nullptr, *head_bias_ = nullptr;
   const half *embed_ = nullptr, *mod_ = nullptr, *mod_clean_ = nullptr;
   std::vector<double> sched_;  // [steps][t, s, t_next, a, std]
-  bool kv_fp8_ = false, a8_ = false, kv_unscaled_ = false, autotune_ = false;
-  // bit per trunk op (qkv 1, proj 2, mlp0 4, mlp2 8) that runs W4A8; env FLUNG_A8_MASK. mlp2 off by default: its
-  // SwiGLU input has outlier channels that per-token int8 crushes (prefill layer-5 cos 0.985 -> 0.9997).
-  int a8_mask_ = 7;
+  bool kv_fp8_ = false, a8_ = false, kv_unscaled_ = false, head_a8_ = false, autotune_ = false;
+  // bit per trunk op (qkv 1, proj 2, mlp0 4, mlp2 8) that runs W4A8; env FLUNG_A8_MASK.
+  // Per-group (128) int8 activation quantization isolates SwiGLU outliers so all 4 trunk ops run W4A8 by default.
+  int a8_mask_ = 15;
+  bool use_a8(const QLinear& W, int op) const { return a8_ && W.bits == 4 && ((a8_mask_ >> op) & 1); }
   int kcap_ = 0;
-  FwdParams* params_host_ = nullptr;
+  int *ids_host_ = nullptr, *cnt_host_ = nullptr;  // pinned
 };

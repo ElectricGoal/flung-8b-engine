@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
-<link rel="stylesheet" href="style.css?v=202612101800">
+<link rel="stylesheet" href="style.css?v=202612171800">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
-<script src="app.js?v=202612101800" defer></script>
+<script src="app.js?v=202612171800" defer></script>
 </head>
 <body>
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
@@ -24,42 +24,55 @@
 <span class="eyebrow">An inference engine, built from scratch</span>
 <h1>An 18&nbsp;GB model, squeezed onto an <em>8&nbsp;GB</em> laptop GPU.</h1>
 <p class="pills"><a class="pill" href="https://github.com/ElectricGoal/flung_infer_engine">Code</a><a class="pill g" href="https://huggingface.co/ElectricGoal/flung-8b-engine">Model weights</a><a class="pill g" href="https://github.com/ElectricGoal/flung_infer_engine#readme">README</a><a class="pill g" href="#results">Results</a></p>
-<p class="lede">FLUNG 8B is a language model that doesn't write one word at a time. I wrote a small C++/CUDA engine that runs it on a laptop with an NVIDIA RTX&nbsp;4060 (8&nbsp;GB VRAM) and 16&nbsp;GB of RAM, with no PyTorch at inference time. This page explains, with pictures, how it works and how I made sure it's right.</p>
+<p class="lede">FLUNG 8B is a language model that doesn't write one word at a time. I wrote an <b>inference engine</b> for it: the program that loads a trained model and makes it answer. It's small, written in C++/CUDA, and runs on a laptop with an NVIDIA RTX&nbsp;4060 (8&nbsp;GB of GPU memory) and 16&nbsp;GB of RAM. This page explains, with pictures, how it works and how I made sure it's right.</p>
 
 <div class="squeeze" role="img" aria-label="Bar chart: bf16 model 18 GB, NVIDIA RTX 4060 8 GB VRAM, my engine file 4.61 GB">
-<div class="sq-row"><div class="lab"><b>The model in bf16</b><span>18 GB: doesn't fit</span></div><div class="sq-track"><div class="sq-bar c" style="--w:100%">18 GB</div></div></div>
+<div class="sq-row"><div class="lab"><b>The original model</b><span>18 GB: doesn't fit</span></div><div class="sq-track"><div class="sq-bar c" style="--w:100%">18 GB</div></div></div>
 <div class="sq-row"><div class="lab"><b>NVIDIA RTX 4060</b><span>8 GB VRAM (about 7.3 GB usable), 16 GB RAM</span></div><div class="sq-track"><div class="sq-bar g" style="--w:44.4%">8 GB</div></div></div>
 <div class="sq-row"><div class="lab"><b>My engine file</b><span>4.61 GB: fits, with room for context</span></div><div class="sq-track"><div class="sq-bar t" style="--w:25.6%">4.61 GB</div></div></div>
 </div>
 
 <div class="stats">
-<div class="stat"><b>148 tok/s</b><span>on HumanEval prompts, 64 steps, W4A8</span></div>
-<div class="stat"><b>104 tok/s</b><span>on GSM8K prompts, 64 steps, W4A8</span></div>
-<div class="stat"><b>88.7 · 69.5</b><span>GSM8K · HumanEval accuracy (3-seed mean)</span></div>
-<div class="stat"><b>6978 MB</b><span>peak VRAM during the eval</span></div>
-<div class="stat"><b>~9.8k</b><span>tokens of context with an fp8 KV cache in 7.3 GB (reliable recall ~4k)</span></div>
+<div class="stat"><b>181 tok/s</b><span>speed on coding questions (a token is a word or part of one)</span></div>
+<div class="stat"><b>134 tok/s</b><span>speed on math questions</span></div>
+<div class="stat"><b>89.2% · 69.2%</b><span>correct answers: math test (GSM8K) · coding test (HumanEval)</span></div>
+<div class="stat"><b>6981 MB</b><span>most GPU memory used during the tests</span></div>
+<div class="stat"><b>~9.8k</b><span>tokens of text fit in memory with the smaller cache (it reliably remembers ~4k)</span></div>
 </div>
-<p class="cap">Accuracy is the mean of 3 seeds on GSM8K-200 and HumanEval-164. The lab's published bf16 numbers for the same sampler are 87.9 (GSM8K) and 70.7 (HumanEval). Words like <em>tok/s</em>, <em>bf16</em> and <em>KV cache</em> are in the <a href="#glossary">glossary</a>.</p>
+<p class="cap">Default settings, 200 math and 164 coding problems. Scores are the average of 8 runs, speeds of 3 runs on the RTX 4060. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original. When I ran the original myself, it got 68.9% on the coding test.</p>
+
+<div class="card" id="start">
+<h3>New here? Six words are enough to start</h3>
+<dl class="gloss" style="margin:0">
+<div><dt>Token</dt><dd>A word or a piece of a word. Models read and write tokens, not letters.</dd></div>
+<div><dt>Weights</dt><dd>The numbers a model learned in training. This model has 9 billion of them.</dd></div>
+<div><dt>Forward pass</dt><dd>One trip of the text through the whole model. Each trip takes time, so fewer or faster trips mean quicker answers.</dd></div>
+<div><dt>GPU memory (VRAM)</dt><dd>The graphics card's own fast memory. The model has to fit inside it. Mine has 8 GB.</dd></div>
+<div><dt>Bits</dt><dd>How much space one number takes. The original uses 16 bits per weight (a format called <b>bf16</b>); I use mostly 4.</dd></div>
+<div><dt>Quantization</dt><dd>Rounding numbers so they need fewer bits. Smaller, but slightly less exact.</dd></div>
+</dl>
+<p class="cap">In a hurry? Read sections 1 to 4 and skip the small grey text: it's extra detail for experts. More words are in the <a href="#glossary">glossary</a>.</p>
+</div>
 </header>
 
 <!-- 1. HOW IT WRITES -->
 <section id="writes">
 <span class="eyebrow">1 · The model</span>
 <h2>How this model writes text</h2>
-<p class="lede">Most language models are <b>autoregressive</b>: they pick one token, add it to the text, then run the whole network again for the next one. FLUNG works on a whole <b>block of 128 tokens at once</b>.</p>
+<p class="lede">Most language models write like a typewriter: one token, then the next, then the next. FLUNG works more like a blurry photo coming into focus: it starts with <b>128 blurry tokens at once</b> and sharpens them all together.</p>
 
 <div class="cmp">
 <div class="card">
 <span class="tag">Usual: autoregressive</span>
 <h3>One token per forward pass</h3>
 <div class="toks"><span class="tk on">The</span><span class="tk on">capital</span><span class="tk on">of</span><span class="tk ghost">…</span><span class="tk ghost">…</span><span class="tk ghost">…</span></div>
-<p>Each new token needs another full pass through the network. A 128-token block means 128 passes.</p>
+<p>Each new token needs another full pass through the model. So 128 tokens need 128 passes.</p>
 </div>
 <div class="card">
 <span class="tag" style="background:var(--teal-s);color:var(--teal)">FLUNG: flow model</span>
 <h3>A whole block, refined together</h3>
 <div class="toks"><span class="tk">q#z</span><span class="tk">&amp;k</span><span class="tk">wr~</span><span class="tk">x9</span><span class="tk">??</span><span class="tk">f%</span></div>
-<p>The block starts as pure noise and is cleaned up over up to 64 steps. Each step is one forward pass for all 128 tokens. In my evals a block took roughly 16 to 26 passes, because it stops early once the words stop changing.</p>
+<p>The block starts as random noise and is cleaned up in at most 64 steps. One step is one forward pass for all 128 tokens. In my tests a block took about 17 to 22 passes on average, because it stops early once the words stop changing.</p>
 </div>
 </div>
 
@@ -75,22 +88,24 @@
 <div class="readout"><span>step <b id="dn-s">0</b> / 64</span><span>noise level t = <b id="dn-t">1.00</b></span><span>words settled: <b id="dn-n">0</b></span></div>
 <div class="demo-grid" id="dn-grid" aria-live="off"></div>
 <div class="stopbadge" id="dn-stop"></div>
-<p class="cap">The real stop rule: once the argmax of the <i>whole</i> block hasn't changed for 4 steps in a row, the block is done and the remaining steps are skipped. That is the "stable-stop 4" setting.</p>
+<p class="cap">The real stop rule: at each step the model has a favorite word for every slot. Once none of the 128 favorites has changed for 4 steps in a row, the block is done and the remaining steps are skipped. I call this setting "stable-stop 4".</p>
 </div>
 
 <div class="card">
 <h3>The recipe, in four lines</h3>
 <ol style="margin:.4rem 0;padding-left:1.2rem">
-<li>The prompt is read in 128-token blocks and stored in a <b>KV cache</b> (the model's memory of what it has read).</li>
-<li>A new block starts as Gaussian noise in a 3584-number "embedding" space per token.</li>
-<li>Each step: the network predicts the words, I add back a controlled amount of fresh noise, and go again. Noise shrinks every step.</li>
-<li>When the predicted words are stable for 4 steps, I keep them, write that block into the KV cache, and start the next block.</li>
+<li><b>Read.</b> Your question (the prompt) is read 128 tokens at a time. The model keeps its notes in the <b>KV cache</b>, so it never has to read the same text twice.</li>
+<li><b>Start blurry.</b> A new block begins as random noise. Inside the model, each token is a list of 3584 numbers, and at first all of them are random.</li>
+<li><b>Sharpen.</b> The model guesses the words, a little fresh noise is mixed back in, and it guesses again. There is less noise every step, so the guesses settle.</li>
+<li><b>Keep and continue.</b> When the words stay the same for 4 steps, they are kept and added to the KV cache. Then the next block starts.</li>
 </ol>
-<p class="cap">Under the hood: 34 FLUX-style adaLN blocks, d=3584, 56 heads of 64, QK-RMSNorm, RoPE, SwiGLU with hidden size 9600. Temperature 0.3 and top-p 0.9 only shape the hint fed to the next step; the committed words are a plain argmax.</p>
+<p class="cap">For the curious: 34 FLUX-style adaLN blocks, d=3584, 56 heads of 64, QK-RMSNorm, RoPE, SwiGLU with hidden size 9600. Temperature 0.3 and top-p 0.9 only shape the hint fed to the next step; the committed words are a plain argmax.</p>
 </div>
 <div class="card" id="arch-card">
 <h3>The architecture, one picture</h3>
-<p style="margin-top:0">How one reply block flows through FLUNG 8B in my engine. Hover or tap a part for a short note.</p>
+<p style="margin-top:0">How one reply block flows through FLUNG 8B in my engine. Follow the <b>left side</b> from top to bottom: noise goes in, words come out, and the loop repeats until the words settle. The <b>right side</b> opens up one of the 34 transformer blocks. Each one does two jobs:</p>
+<ul class="dul"><li><b>Look around</b> (qkv, attention, proj): every token looks at the other tokens to pick up context.</li><li><b>Think it over</b> (mlp0, SwiGLU, mlp2): each token is then processed on its own.</li></ul>
+<p>Hover or tap a box for a short note. You don't need to know every box to follow the rest of the page.</p>
 <div class="archbox">
 <svg id="arch-svg" class="arch" viewBox="0 0 760 690" role="img" aria-labelledby="arch-t">
 <title id="arch-t">FLUNG 8B: a 128-token reply block starts as noise, goes through the input projection, 34 transformer blocks, the output head and the sampler, and loops up to 64 steps until the words are stable; a clean pass then writes the block into the KV cache.</title>
@@ -141,7 +156,7 @@
 <section id="fit">
 <span class="eyebrow">2 · Memory</span>
 <h2>Making it fit</h2>
-<p class="lede">In bf16 the model is about 18 GB. My NVIDIA RTX 4060 has 8 GB of VRAM, and the laptop has 16 GB of RAM. I got there with five tricks, each one saving real memory.</p>
+<p class="lede">The model has 9 billion weights. At 16 bits (2 bytes) each, that's about 18 GB, and my graphics card has 8 GB. Five tricks close the gap.</p>
 
 <div class="card">
 <h3>What's inside the model: 9.0 billion parameters</h3>
@@ -153,14 +168,15 @@
 <div style="--f:.06;background:var(--mut)"></div>
 </div>
 <div class="legend"><span><i style="background:var(--blue)"></i>trunk linears 5.26B</span><span><i style="background:var(--coral)"></i>adaLN modulation 2.62B (29%)</span><span><i style="background:var(--teal)"></i>embedding table 0.545B</span><span><i style="background:var(--amber)"></i>output head 0.545B</span><span><i style="background:var(--mut)"></i>misc ~0.06B</span></div>
+<p class="cap">B = billion. <b>Trunk</b>: the 34 transformer blocks, where most of the work happens. <b>Modulation</b>: tells the model how noisy the text still is at each step. <b>Embedding table</b>: turns words into numbers. <b>Output head</b>: turns numbers back into words.</p>
 </div>
 
 <div class="tricks">
-<div class="trick"><span class="n">TRICK 1</span><h3>Precompute the modulation</h3><p>The "time conditioning" depends only on the step number, and every token shares the same step. So I computed it once per step, offline, and stored a small table instead of the weights.</p><b class="big">−2.62B params</b><p>29% of the model leaves the GPU; the table is about 94 MB for 64 steps.</p></div>
-<div class="trick"><span class="n">TRICK 2</span><h3>4-bit trunk</h3><p>The 5.26B trunk weights are rounded to 4 bits in groups of 128 (GPTQ). Try it in the picture below.</p><b class="big">~2.9 GB</b><p>for the whole trunk.</p></div>
-<div class="trick"><span class="n">TRICK 3</span><h3>8-bit head</h3><p>The output head and input projection stay at 8 bits. Rounding the head to 4 bits dropped agreement with bf16 to 0.9785; at 8 bits it's 0.9978.</p><b class="big">~0.55 GB</b><p>for the head.</p></div>
-<div class="trick"><span class="n">TRICK 4</span><h3>Pre-normalized embedding</h3><p>The word-embedding table is normalized once offline and stored in fp16, used for the clean state and the clean estimate.</p><b class="big">1.09 GB</b><p>in the planned budget.</p></div>
-<div class="trick"><span class="n">TRICK 5</span><h3>fp8 KV cache</h3><p>The KV cache is the model's memory of the text. Storing it as 8-bit floats (with a per-row exponent) halves it.</p><b class="big">0.49 → 0.24 MB</b><p>per token: ~4.7k context becomes ~9.8k.</p></div>
+<div class="trick"><span class="n">TRICK 1</span><h3>Do the repeated work once</h3><p>At each step the model works out settings for "how noisy is the text now?". The answer depends only on the step number, never on your text. So I worked out every answer in advance and kept just the small answer sheet.</p><b class="big">−2.62B params</b><p>That part (the "modulation") is 29% of the model. The table that replaces it is about 94 MB.</p></div>
+<div class="trick"><span class="n">TRICK 2</span><h3>4-bit trunk</h3><p>The trunk's 5.26 billion weights are rounded from 16 bits to 4. This is the biggest saving. The next three cards show how.</p><b class="big">~2.9 GB</b><p>for the whole trunk.</p></div>
+<div class="trick"><span class="n">TRICK 3</span><h3>8-bit head</h3><p>The output head picks the final words, so it's more sensitive. At 8 bits it picks the same word as the original 99.8% of the time; at 4 bits only 97.9%. It stays at 8, and so does the input projection.</p><b class="big">~0.55 GB</b><p>for the head.</p></div>
+<div class="trick"><span class="n">TRICK 4</span><h3>Prepare the word table</h3><p>The table that turns words into numbers needs a small clean-up (normalizing) before use. I do that once, in advance, so only one ready-to-use 16-bit copy sits on the GPU.</p><b class="big">1.09 GB</b><p>in the planned budget.</p></div>
+<div class="trick"><span class="n">TRICK 5</span><h3>Smaller notes (optional)</h3><p>The KV cache holds the model's notes about the text so far. Writing them in 8 bits (fp8) instead of 16 halves their size.</p><b class="big">0.49 → 0.24 MB</b><p>per token, so about 9.8k tokens fit instead of 4.7k.</p></div>
 </div>
 
 <div class="card">
@@ -170,15 +186,77 @@
 <div class="ctrl"><label for="q-bits" style="font-weight:600">Bits: <span id="q-b">4</span></label><input id="q-bits" type="range" min="2" max="8" value="4" aria-label="Bits per weight"></div>
 <svg id="q-svg" class="qsvg" viewBox="0 0 640 220" role="img" aria-label="Weights rounded to a small number of levels"></svg>
 <div class="readout"><span>levels: <b id="q-l">16</b></span><span>mean rounding error: <b id="q-e">0</b> of the group's range</span></div>
-<p class="cap">In the real engine, each group of 128 weights along a row gets its own <code>scale</code> and <code>min</code> (fp16), so one odd weight can't wreck the rest. Relative weight error is 0.10–0.12 for plain 4-bit rounding and 0.006 for 8-bit. GPTQ chooses the roundings more cleverly than "nearest", using sample activations, and it was the best 4-bit method I tried.</p>
+<p class="cap">In the real engine, each group of 128 weights along a row gets its own <code>scale</code> and <code>min</code> (fp16), so one odd weight can't wreck the rest. Relative weight error is 0.10–0.12 for plain 4-bit rounding and 0.006 for 8-bit. Next: how I pick the roundings.</p>
+</div>
+
+<div class="card" id="how-quant">
+<h3>How I quantize: GPTQ, in plain words</h3>
+<p style="margin-top:0"><b>The problem.</b> Rounding one weight causes a tiny error. A layer adds up thousands of weights, so tiny errors can pile up and change the answer. <b>The idea behind GPTQ:</b> after rounding one weight, nudge the weights that aren't rounded yet so they cancel the error.</p>
+<p><b>A tiny example.</b> Two weights, 0.12 and 0.12, and both inputs are 1. The correct output is 0.12 + 0.12 = <b>0.24</b>. The allowed levels are 0.05 apart: 0.05, 0.10, 0.15 and so on.</p>
+<div class="gqw"><svg class="gq" viewBox="5 0 380 372" role="img" aria-label="Plain rounding: two weights of 0.12 should add up to 0.24. Both round to 0.10, so the total is 0.20, off by 0.04."><text class="hd" x="20" y="28">Plain rounding</text><text class="b" x="20" y="62">1. Round weight one</text><text x="370" y="62" text-anchor="end">0.02 too low</text><path class="ax" d="M30 106H370"/><path class="tk" d="M50 97V115"/><text class="m" x="50" y="131" text-anchor="middle">0.05</text><path class="tk" d="M150 97V115"/><text class="m" x="150" y="131" text-anchor="middle">0.10</text><path class="tk" d="M250 97V115"/><text class="m" x="250" y="131" text-anchor="middle">0.15</text><path class="tk" d="M350 97V115"/><text class="m" x="350" y="131" text-anchor="middle">0.20</text><path class="er" d="M190 106H150"/><circle class="or" cx="190" cy="106" r="7"/><text class="m" x="190" y="91" text-anchor="middle">0.12</text><circle class="rd" cx="150" cy="106" r="6"/><text class="b" x="20" y="172">2. Round weight two</text><text x="370" y="172" text-anchor="end">0.02 too low again</text><path class="ax" d="M30 216H370"/><path class="tk" d="M50 207V225"/><text class="m" x="50" y="241" text-anchor="middle">0.05</text><path class="tk" d="M150 207V225"/><text class="m" x="150" y="241" text-anchor="middle">0.10</text><path class="tk" d="M250 207V225"/><text class="m" x="250" y="241" text-anchor="middle">0.15</text><path class="tk" d="M350 207V225"/><text class="m" x="350" y="241" text-anchor="middle">0.20</text><path class="er" d="M190 216H150"/><circle class="or" cx="190" cy="216" r="7"/><text class="m" x="190" y="201" text-anchor="middle">0.12</text><circle class="rd" cx="150" cy="216" r="6"/><text class="b" x="20" y="278">3. Add them up</text><text x="370" y="278" text-anchor="end">errors pile up: off by 0.04</text><rect class="sm" x="51" y="306" width="108" height="28" rx="3"/><text class="w" x="105" y="325" text-anchor="middle">0.10</text><rect class="sm" x="161" y="306" width="108" height="28" rx="3"/><text class="w" x="215" y="325" text-anchor="middle">0.10</text><rect class="gap" x="270" y="306" width="44" height="28"/><path class="tg" d="M314 297V343"/><text class="b" x="314" y="358" text-anchor="middle">correct: 0.24</text></svg><svg class="gq" viewBox="410 0 380 372" role="img" aria-label="GPTQ: the first weight rounds to 0.10. The second is nudged up to 0.14 to make up for it and rounds to 0.15. The total is 0.25, off by only 0.01."><defs><marker id="gqa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs><text class="hd" x="425" y="28">GPTQ</text><text class="b" x="425" y="62">1. Round weight one</text><text x="775" y="62" text-anchor="end">0.02 too low</text><path class="ax" d="M435 106H775"/><path class="tk" d="M455 97V115"/><text class="m" x="455" y="131" text-anchor="middle">0.05</text><path class="tk" d="M555 97V115"/><text class="m" x="555" y="131" text-anchor="middle">0.10</text><path class="tk" d="M655 97V115"/><text class="m" x="655" y="131" text-anchor="middle">0.15</text><path class="tk" d="M755 97V115"/><text class="m" x="755" y="131" text-anchor="middle">0.20</text><path class="er" d="M595 106H555"/><circle class="or" cx="595" cy="106" r="7"/><text class="m" x="595" y="91" text-anchor="middle">0.12</text><circle class="rd" cx="555" cy="106" r="6"/><text class="b" x="425" y="172">2. Nudge weight two, then round</text><text x="775" y="172" text-anchor="end">add the missing 0.02</text><path class="ax" d="M435 216H775"/><path class="tk" d="M455 207V225"/><text class="m" x="455" y="241" text-anchor="middle">0.05</text><path class="tk" d="M555 207V225"/><text class="m" x="555" y="241" text-anchor="middle">0.10</text><path class="tk" d="M655 207V225"/><text class="m" x="655" y="241" text-anchor="middle">0.15</text><path class="tk" d="M755 207V225"/><text class="m" x="755" y="241" text-anchor="middle">0.20</text><path class="er" d="M635 216H655"/><circle class="or" cx="595" cy="216" r="7"/><text class="m" x="595" y="201" text-anchor="middle">0.12</text><path class="nu" d="M604 216H626" marker-end="url(#gqa)"/><circle class="nr" cx="635" cy="216" r="7"/><text class="m" x="635" y="201" text-anchor="middle">0.14</text><circle class="rd" cx="655" cy="216" r="6"/><text class="b" x="425" y="278">3. Add them up</text><text x="775" y="278" text-anchor="end">errors cancel: off by 0.01</text><rect class="sm" x="456" y="306" width="108" height="28" rx="3"/><text class="w" x="510" y="325" text-anchor="middle">0.10</text><rect class="sm" x="566" y="306" width="163" height="28" rx="3"/><text class="w" x="647.5" y="325" text-anchor="middle">0.15</text><rect class="gap" x="719" y="306" width="11" height="28"/><path class="tg" d="M719 297V343"/><text class="b" x="719" y="358" text-anchor="middle">correct: 0.24</text></svg></div>
+<div class="legend gqk"><span><i class="o"></i>original weight</span><span><i class="n"></i>after the nudge</span><span><i class="r"></i>rounded weight</span><span><i class="e"></i>error</span></div>
+<p>With GPTQ the second weight on its own is less accurate, but the <i>output</i> is closer to correct, and the output is what matters.</p>
+<p><b>The steps I follow</b>, once, on the original model, before the engine ever runs:</p>
+<ol style="margin:.4rem 0;padding-left:1.2rem">
+<li><b>Watch the model work.</b> I run it on six sample prompts (two chat, two code, two math) and record which numbers go into each layer. This shows which inputs are large and which move together. (A second version, <a href="#versions">GPTQ v2</a>, uses 256 prompts.)</li>
+<li><b>Split the weights into groups of 128.</b> Each group gets its own 16 levels, spread between its smallest and largest weight.</li>
+<li><b>Round and correct.</b> Go through the weights in order. Round one, then nudge the ones still waiting to cancel the error, using what step 1 recorded.</li>
+<li><b>Save the result.</b> Each weight becomes a level number from 0 to 15. With each group's scale and minimum, that is about 4.25 bits per weight instead of 16.</li>
+</ol>
+<div class="gqs" role="img" aria-label="One group of 128 weights: 256 bytes before, 68 bytes after">
+<div class="lb">One group of 128 weights, before: <b>256 bytes</b></div><div class="br"><i class="b16" style="width:100%">128 × 16 bits</i></div>
+<div class="lb">After: <b>68 bytes</b>, 3.8× smaller</div><div class="br"><i class="b4" style="width:25%">128 × 4 bits</i><i class="bs" style="width:1.5625%"></i><span>← + scale and minimum (4 bytes)</span></div>
+</div>
+<p>There is no retraining: the model learns nothing new, its weights are only stored more compactly.</p>
+<p><b>Not every part is treated the same way.</b> With GPTQ, the default:</p>
+<div class="tw"><table>
+<tr><th>part</th><th>stored as</th><th>how</th></tr>
+<tr><td>qkv, proj, mlp0, mlp2 (weights in the 34 blocks)</td><td>4-bit</td><td>GPTQ, as above</td></tr>
+<tr><td>Input projection, output head (weights)</td><td>8-bit</td><td>Nearest level. 8 bits give 256 levels, so plain rounding is already accurate.</td></tr>
+<tr><td>Numbers flowing into qkv, proj, mlp0, mlp2 (activations)</td><td>8-bit</td><td>Rounded while the engine runs, each group of 128 with its own scale. This is for speed, see section 4.</td></tr>
+<tr><td>Word embeddings, modulation table</td><td>16-bit</td><td>Not quantized</td></tr>
+<tr><td>Attention, SwiGLU</td><td>–</td><td>Just math, no weights to store</td></tr>
+</table></div>
+<p><b>Why GPTQ?</b> I tried three 4-bit methods and counted how often each picks the same word as the original: nearest rounding 95.4%, AWQ 95.5%, GPTQ 95.8%. The gap is small, but GPTQ was the best of the three. Later I also tried <a href="#how-svdq">SVDQ</a>, explained in the next card.</p>
+<p class="cap">For the curious: 4-bit asymmetric, group 128 along the input dimension, fp16 scale. The Hessian is XᵀX of each layer's inputs, from every third denoising step of the six runs, with the layers before it still in bf16. Damping 0.01, columns in their original order, blocks of 128. Agreement is teacher-forced argmax over 4 golden runs (110 steps), weights quantized only. Code: <code>ref/quant.py</code> and <code>ref/study.py</code>.</p>
+</div>
+
+<div class="card" id="how-svdq">
+<h3>How I quantize: SVDQ, in plain words</h3>
+<p style="margin-top:0"><b>The problem.</b> GPTQ shrinks the weights to 4 bits, but the numbers flowing through the model (the activations) still use 8. With 4 bits for both, the GPU has less to calculate and to move. But 4 bits give an activation only 16 levels, and its rounding error gets <b>multiplied by the weight</b>. A big weight makes a big error.</p>
+<p><b>The idea behind SVDQ:</b> split the weights into two parts. A small <b>side path</b> takes the part where errors would hurt most, and works in 16 bits with the unrounded input. The <b>main path</b> does the rest in 4 bits. Its weights do less of the sensitive work, so its errors matter less.</p>
+<p><b>A tiny example.</b> One input, 0.52, and one weight, 3.1. The correct output is 3.1 × 0.52 = <b>1.612</b>. Rounding turns the input into 0.5.</p>
+<div class="gqw"><svg class="gq" viewBox="0 0 380 372" role="img" aria-label="Only small numbers: the input 0.52 is rounded to 0.5, then multiplied by the weight 3.1. The result is 1.55 instead of 1.612, off by 0.062."><defs><marker id="gqm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--mut)"/></marker></defs><text class="hd" x="15" y="28" text-anchor="start">Without a side path</text><rect class="or" x="130" y="50" width="120" height="32" rx="4"/><text class="b" x="190" y="71" text-anchor="middle">input 0.52</text><path class="ax" d="M190 82V112" marker-end="url(#gqm)"/><rect class="rd" x="130" y="116" width="120" height="32" rx="4"/><text class="w" x="190" y="137" text-anchor="middle">rounded to 0.5</text><path class="ax" d="M190 148V178" marker-end="url(#gqm)"/><rect class="rd" x="130" y="182" width="120" height="32" rx="4"/><text class="w" x="190" y="203" text-anchor="middle">× 3.1</text><path class="ax" d="M190 214V276" marker-end="url(#gqm)"/><rect class="or" x="130" y="280" width="120" height="32" rx="4"/><text class="b" x="190" y="301" text-anchor="middle">1.55</text><text class="m" x="190" y="334" text-anchor="middle">correct: 3.1 × 0.52 = 1.612</text><text class="b" x="190" y="358" text-anchor="middle">off by 0.062</text></svg><svg class="gq" viewBox="0 0 380 372" role="img" aria-label="SVDQ: the weight 3.1 is split into 0.1 and 3. The main path multiplies the rounded input 0.5 by 0.1. The side path multiplies the unrounded input 0.52 by 3. Together they give 1.61 instead of 1.612, off by 0.002."><text class="hd" x="15" y="28" text-anchor="start">SVDQ: 3.1 is split into 0.1 + 3</text><rect class="or" x="130" y="50" width="120" height="32" rx="4"/><text class="b" x="190" y="71" text-anchor="middle">input 0.52</text><path class="ax" d="M150 82L104 112" marker-end="url(#gqm)"/><path class="nu" d="M230 82L276 112" marker-end="url(#gqa)"/><rect class="rd" x="35" y="116" width="130" height="32" rx="4"/><text class="w" x="100" y="137" text-anchor="middle">rounded to 0.5</text><rect class="nr" x="215" y="116" width="130" height="32" rx="4"/><text class="b" x="280" y="137" text-anchor="middle">stays 0.52</text><path class="ax" d="M100 148V178" marker-end="url(#gqm)"/><path class="nu" d="M280 148V178" marker-end="url(#gqa)"/><rect class="rd" x="35" y="182" width="130" height="32" rx="4"/><text class="w" x="100" y="203" text-anchor="middle">× 0.1 = 0.05</text><rect class="nr" x="215" y="182" width="130" height="32" rx="4"/><text class="b" x="280" y="203" text-anchor="middle">× 3 = 1.56</text><text class="m" x="100" y="234" text-anchor="middle">main path, 4-bit</text><text class="m" x="280" y="234" text-anchor="middle">side path, 16-bit</text><path class="ax" d="M100 242L150 276" marker-end="url(#gqm)"/><path class="nu" d="M280 242L230 276" marker-end="url(#gqa)"/><rect class="or" x="130" y="280" width="120" height="32" rx="4"/><text class="b" x="190" y="301" text-anchor="middle">add: 1.61</text><text class="m" x="190" y="334" text-anchor="middle">correct: 3.1 × 0.52 = 1.612</text><text class="b" x="190" y="358" text-anchor="middle">off by 0.002</text></svg></div>
+<p>The input is rounded just as roughly in both pictures. On the right, that error is multiplied by 0.1 instead of 3.1.</p>
+<p><b>How can the side path stay small?</b> A layer has millions of weights, so a full 16-bit copy would be as big as the original. But many rows of the table resemble each other. The side path stores only <b>128 shared patterns</b>, and how much of each pattern every row uses. The math tool that finds the best patterns is called <b>SVD</b> (singular value decomposition), which gives SVDQ its name.</p>
+<p><b>The steps I follow</b>, for each of the 136 weight tables in the trunk:</p>
+<ol style="margin:.4rem 0;padding-left:1.2rem">
+<li><b>Watch the model work.</b> As with GPTQ, but on 256 sample prompts: 128 general, 64 math and 64 code.</li>
+<li><b>Even out the inputs.</b> Some inputs are far larger than others and would use up the 16 levels. Each input is divided by a fixed number to bring them closer together, and the weights are fitted to the evened-out inputs.</li>
+<li><b>Find the side path.</b> Pick the 128 patterns that matter most once the activations are rounded.</li>
+<li><b>Round the rest with GPTQ</b>, as in the card above, but in groups of 64 and fitted to the <i>rounded</i> inputs the engine will really see.</li>
+<li><b>Correct, then repeat once.</b> Fit the side path again, now that the rounding errors of step 4 are known, so it can cancel part of them. Then do steps 4 and 5 one more time and keep the better round.</li>
+</ol>
+<p><b>What differs from GPTQ:</b></p>
+<div class="tw"><table>
+<tr><th></th><th>GPTQ</th><th>SVDQ</th></tr>
+<tr><td>Weights</td><td>4-bit, groups of 128</td><td>4-bit, groups of 64</td></tr>
+<tr><td>Activations</td><td>8-bit, groups of 128</td><td>4-bit, groups of 64</td></tr>
+<tr><td>Side path</td><td>none</td><td>128 patterns per table, 16-bit, 0.5 GB in total</td></tr>
+<tr><td>Engine file</td><td>4.61 GB</td><td>5.28 GB</td></tr>
+<tr><td>Input projection, output head, embeddings</td><td colspan="2">the same in both</td></tr>
+</table></div>
+<p><b>Does it work?</b> On 16 prompts it had not seen, the average layer error is about the same as with GPTQ v1, although the activations have half the bits. <a href="#versions">Section 6</a> has the exam scores and speeds, and <a href="#faster">section 4</a> shows how the engine keeps the side path cheap.</p>
+<p class="cap">For the curious: a layer computes <code>R z + U (V x)</code>. <code>z</code> is <code>x / s</code> rounded to signed 4-bit, <code>R</code> the 4-bit weights, <code>U</code> and <code>V</code> the rank-128 side path in fp16. Everything is fitted to the output error on recorded inputs, not to the weight error. <code>s</code> is picked per table from six candidates; damping 0.001; 240 prompts to fit, 16 held out. The method follows <a href="https://arxiv.org/abs/2411.05007">SVDQuant</a>, with the fit changed for this model. Code: <code>ref/svdq.py</code> and <code>ref/svdq_run.py</code>.</p>
 </div>
 
 <div class="card">
 <h3>The KV cache is what limits context</h3>
-<p style="margin-top:0">Measured device-wide VRAM with the weights loaded, no other process running. Longer text needs more KV cache.</p>
+<p style="margin-top:0">Think of the KV cache as a notebook: the longer the text, the more pages it needs. The model's weights already take about 4.6 GB, so the notebook has to fit in what's left. <b>Context</b> is the number of tokens the model can keep in it. Bars past the red line are over my safe limit.</p>
 <div class="chart" id="vram"></div>
-<p class="cap">fp16 KV at 8192 tokens does not fit in 8 GB. Largest context under the 7.3 GB budget (interpolated, not measured): ~4.7k with fp16 KV, ~9.8k with fp8 KV. The weights alone take 4565 MB.</p>
-<p class="cap"><b>Fitting is not the same as reading.</b> I hid a passphrase in long text and asked for it back. Up to ~4k tokens it's found anywhere. At ~6k one near the start is missed, and from ~8k up only facts near the end are found (tested to ~11k, 7.8 GB peak). The original bf16 model misses the same ones, so this is the model's limit, not my compression. With 8k tokens of unrelated text in front, GSM8K went from 16/20 to 13/20 on a small sample.</p>
+<p class="cap">Measured for the whole card with nothing else running. A 16-bit cache at 8192 tokens does not fit in 8 GB. Largest context under the 7.3 GB limit (estimated between measurements): ~4.7k with the 16-bit cache, ~9.8k with the 8-bit one. The weights alone take 4565 MB.</p>
+<p><b>Fitting is not the same as remembering.</b> I hid a passphrase in long text and asked for it back. Up to ~4k tokens, the model finds it anywhere. At ~6k it misses one near the start, and from ~8k up it only finds facts near the end. The original model misses the same ones, so this is the model's limit, not my compression.</p>
+<p class="cap">Tested to ~11k tokens (7.8 GB peak). With 8k tokens of unrelated text in front, the math test (GSM8K) went from 16/20 to 13/20 on a small sample.</p>
 </div>
 </section>
 
@@ -186,24 +264,65 @@
 <section id="right">
 <span class="eyebrow">3 · Correctness</span>
 <h2>Checking it's right</h2>
-<p class="lede">A fast engine that gives wrong answers is worthless. So before writing any engine code, I built something to compare against.</p>
+<p class="lede">A fast engine that gives wrong answers is worthless. So before writing any engine code, I made an <b>answer key</b>: a recording of exactly what the original model does.</p>
 
 <div class="card">
 <h3>Step 1: a slow, trusted reference with "golden" recordings</h3>
-<p style="margin-top:0">I ran the official bf16 PyTorch model, streaming one block at a time through the GPU because 18 GB can't fit. While it ran I recorded everything: the exact random noise it used, each step's input, its predicted words, and every layer's hidden state. Replaying the recorded noise reproduces the reference run exactly. That recording is the "golden" set.</p>
-<div class="lbl">REFERENCE (bf16 PyTorch, 34 layers)</div>
+<p style="margin-top:0">I ran the original, full-size model. It doesn't fit on my GPU, so it ran piece by piece: very slow, but trustworthy. While it ran I recorded everything: the random noise it started from, what went into each step, the words it picked, and the numbers coming out of every layer. These recordings are called "golden" because they are the standard everything else is measured against.</p>
+<div class="lbl">THE ORIGINAL (34 layers)</div>
 <div class="lay r" id="lay-r" aria-hidden="true"></div>
 <div class="eq">≈ same numbers? ≈</div>
 <div class="lay e" id="lay-e" aria-hidden="true"></div>
-<div class="lbl">MY ENGINE (C++/CUDA, quantized)</div>
-<p class="cap">I compared the engine to the recordings layer by layer. For the kernels, using the same quantized weights as an fp32 CPU reference, the per-layer relative error is 3e-5 to 2.4e-4. The lossless parts (schedule, modulation tables, embedding) check exact.</p>
+<div class="lbl">MY ENGINE (34 layers)</div>
+<p>Then I compared my engine to the recordings one layer at a time. If something is wrong, this shows which layer it starts in.</p>
+<p class="cap">For the curious: I compared the engine to the recordings layer by layer. For the kernels, using the same quantized weights as an fp32 CPU reference, the per-layer relative error is 3e-5 to 2.4e-4. The lossless parts (schedule, modulation tables, embedding) check exact.</p>
 </div>
 
 <div class="card">
 <h3>Step 2: does the engine pick the same words?</h3>
-<p style="margin-top:0">"Teacher-forced argmax agreement": feed the engine the reference's own inputs and see how often it predicts the same word at each step. One golden prompt, 64 steps:</p>
+<p style="margin-top:0">Think of an exam with an answer key. At every step I give my engine exactly the same input the original model had, then check, word by word, whether it picks the same word. 100% would mean every word matches. This is one golden prompt, 64 steps. The names on the bars are explained in the next card.</p>
 <div class="chart" id="agree"></div>
-<p class="cap">The W8-trunk control is nearly identical to bf16 (99.75%) and its free run produced block ids 128/128 identical to the golden. That proves the runtime is correct: what's left between W4 and bf16 comes from rounding the weights to 4 bits. My quantization study measured the bf16 floor (pure GEMM-order noise) at 0.9956 on four golden runs.</p>
+<p class="cap">Even 100% isn't a fair target: the original compared with itself, with the same math done in a different order, agrees 99.56% of the time (four golden runs). The 8-bit version (99.75% on this prompt) also wrote the same 128 tokens as the original when left to run on its own. So the engine's code is right, and what's left comes mostly from rounding the weights to 4 bits.</p>
+</div>
+
+<div class="card" id="names">
+<h3>What do W4, A8, RTN, per-token and per-group mean?</h3>
+<p style="margin-top:0">Each name is a short recipe. Read it piece by piece:</p>
+<div class="tw"><table>
+<tr><th>piece</th><th>meaning</th></tr>
+<tr><td><b>W</b> = weights</td><td>The numbers the model learned in training. They never change while it runs.</td></tr>
+<tr><td><b>A</b> = activations</td><td>The numbers flowing through the model for <i>your</i> text. They are new on every step.</td></tr>
+<tr><td><b>4, 8</b></td><td>How many bits each number gets. Fewer bits: smaller and often faster, but rougher. W4 = 4-bit weights. A8 = 8-bit activations.</td></tr>
+<tr><td><b>fp16</b></td><td>16-bit decimal numbers. Barely rounded, but slower here.</td></tr>
+<tr><td><b>RTN</b> = round to nearest</td><td>The simplest way to round weights: each one goes to its closest level.</td></tr>
+<tr><td><b>GPTQ</b></td><td>The smarter way: later weights make up for earlier rounding errors (pictures in section 2).</td></tr>
+<tr><td><b>trunk</b></td><td>The 34 transformer blocks, where most of the weights are.</td></tr>
+</table></div>
+
+<p><b>Per token or per group?</b> This is about rounding the activations. A token is a word or a piece of one, and inside the model each token is a list of thousands of numbers. To store them in 8 bits I need a <i>scale</i>: the size of one step on the ruler. The biggest number decides it, so one huge number makes the steps big, and small numbers get lost between them.</p>
+<div class="dq" role="img" aria-label="Eight numbers in two groups; one of them, 127, is an outlier. With one scale per token the seven small numbers turn into 0 or 1. With one scale per group, the group without the outlier keeps its values."><div class="dl"></div><div class="dg">group 1</div><div class="dg g2">group 2</div><div class="dl">original numbers</div><div class="dc">0.2</div><div class="dc">0.4</div><div class="dc">0.7</div><div class="dc">0.3</div><div class="dc g2">127</div><div class="dc">0.6</div><div class="dc">0.3</div><div class="dc">0.4</div><div class="dl"><b>per token</b>: one scale for all</div><div class="dc bad">0.0</div><div class="dc bad">0.0</div><div class="dc bad">1.0</div><div class="dc bad">0.0</div><div class="dc ok g2">127</div><div class="dc bad">1.0</div><div class="dc bad">0.0</div><div class="dc bad">0.0</div><div class="dl"><b>per group</b>: one scale each</div><div class="dc ok">0.2</div><div class="dc ok">0.4</div><div class="dc ok">0.7</div><div class="dc ok">0.3</div><div class="dc ok g2">127</div><div class="dc bad">1.0</div><div class="dc bad">0.0</div><div class="dc bad">0.0</div></div>
+<div class="legend dqk"><span><i class="ok"></i>still close to the original</span><span><i class="bad"></i>lost: rounded to 0 or 1</span></div>
+<ul class="dul">
+<li><b>Per token</b>: one ruler for the whole list. The 127 forces steps of 1.0, so every small number is ruined.</li>
+<li><b>Per group</b> (what I use): the list is cut into groups of 128 and each gets its own ruler. The 127 can only hurt its own group.</li>
+</ul>
+<p class="cap">Made-up numbers, real rounding rule, and groups of 4 instead of 128 to fit the page. The problem is real: in this model some inputs of mlp2 are up to 741 times larger than is typical.</p>
+
+<p><b>Now the bars in the chart above</b>, from most to least rounding error:</p>
+<div class="tw"><table>
+<tr><th>name</th><th>weights</th><th>activations</th><th>same word</th><th>different words per 128</th></tr>
+<tr><td>W4 RTN</td><td>4-bit, simple rounding</td><td>fp16</td><td>97.8%</td><td>2.8</td></tr>
+<tr><td><b>W4A8 (default)</b></td><td>4-bit, GPTQ</td><td>8-bit, one scale per group of 128</td><td><b>98.54%</b></td><td><b>1.9</b></td></tr>
+<tr><td>W4 GPTQ, fp16 activations</td><td>4-bit, GPTQ</td><td>fp16</td><td>98.6%</td><td>1.8</td></tr>
+<tr><td>W8 trunk + fp8 KV</td><td>8-bit</td><td>fp16, with the KV cache (the model's memory) in 8 bits</td><td>99.54%</td><td>0.6</td></tr>
+<tr><td>W8 trunk (control)</td><td>8-bit</td><td>fp16</td><td>99.75%</td><td>0.3</td></tr>
+</table></div>
+<p><b>What this tells you:</b></p>
+<ul class="dul">
+<li>The W8 trunk is a <b>control</b>: a test to check the engine itself. With almost no rounding it nearly matches the original, so the code is right. It barely fits on my 8 GB card and leaves almost no room for text, so it's only for testing.</li>
+<li>The default is only 0.06 points below fp16 activations, and its big matrix multiplies take about half the time. That is why I use it.</li>
+<li>A different word is not always a wrong word. On this prompt, every word the default picked was among the original model's top five choices. The task scores in the Results section check whether the final answers are still right.</li>
+</ul>
 </div>
 </section>
 
@@ -211,41 +330,66 @@
 <section id="fast">
 <span class="eyebrow">4 · Speed</span>
 <h2>Making it fast</h2>
-<p class="lede">Each step processes 128 tokens at once, which makes the job <b>compute-bound</b>: the GPU's math units, not its memory, are the bottleneck. So shrinking weights saves memory but not time. Speed needed tensor-core matrix multiplies built for this shape.</p>
+<p class="lede">Shrinking the weights made the model fit. Making it fast took three more ideas: <b>calculate with small whole numbers</b>, <b>move less data</b>, and <b>skip work nobody needs</b>.</p>
 
 <div class="card">
 <h3>Where one forward pass spends its time</h3>
-<span class="tag il">Per forward, ms</span>
+<p style="margin-top:0">Almost all of the work is <b>matrix multiplication</b>: multiplying big tables of weights with the numbers flowing through. The biggest jobs are mlp0, mlp2 and qkv, three of the boxes from the diagram in section 1. GPTQ and SVDQ are two ways to shrink the weights, compared in <a href="#versions">section 6</a>.</p>
 <div class="chart" id="prof"></div>
-<div class="key"><span><i class="sw" style="background:var(--coral)"></i>fp16 activations (about 59 ms total)</span><span><i class="sw" style="background:var(--teal)"></i>W4A8: int8 activations (43.4 ms total)</span></div>
-<p class="cap">Profile from <code>FLUNG_PROFILE=1</code>, ungraphed. Attention (1.1 ms) and element-wise ops (~3.5 ms) were listed only for the fp16 path. The three big matrix multiplies (mlp0, qkv, mlp2) dominate.</p>
+<div class="key"><span><i class="sw" style="background:var(--teal)"></i>GPTQ v1, the default (26.0 ms total)</span><span><i class="sw" style="background:var(--amber)"></i>SVDQ (25.9 ms total)</span></div>
+<p class="cap">ms = thousandths of a second. Measured on an NVIDIA L4 with <code>FLUNG_PROFILE=1</code>, without CUDA graphs. The input projection (0.2 ms) is not shown. SVDQ's matrix multiplies also do its correction and most of the small steps.</p>
 </div>
 
 <div class="card">
-<h3>The big win: 8-bit activations (W4A8)</h3>
-<p style="margin-top:0">Weights are 4-bit; with W4A8 the numbers flowing <i>through</i> the layers are also rounded to 8-bit integers per token, which lets the GPU's int8 tensor cores run roughly twice as fast. I applied it to qkv, proj and mlp0. I left mlp2 in fp16: its input has outlier channels, and putting int8 there alone cut layer-5 cosine vs golden from 0.9997 to 0.9933.</p>
+<h3>Idea 1: calculate with small whole numbers (W4A8)</h3>
+<p style="margin-top:0">Multiplying 23 × 41 is easier than 23.0817 × 41.3309. GPUs feel the same: they have special circuits ("tensor cores") that multiply small whole numbers much faster. So I also round the numbers flowing <i>through</i> the model (the activations) to 8-bit whole numbers. The big matrix multiplies then take about <b>half the time</b>. To keep rounding from hurting quality, every group of 128 numbers gets its own scale, as shown in section 3.</p>
 <div class="chart" id="speedup"></div>
-<p class="cap">Fastest-split GEMM timings, unit check at rel. error 8.6e-3 to 9.1e-3 vs fp64: qkv 0.315→0.173 ms, mlp0 0.493→0.331, proj 0.142→0.071, mlp2 0.371→0.170 (that last one is measured, but mlp2 stays fp16 by default). Task evals showed no quality loss, so W4A8 became the default.</p>
+<p class="cap">Time per forward pass on the RTX 4060 for the four matrix multiplies of GPTQ. SVDQ rounds these numbers to 4 bits instead. The output head also multiplies 8-bit whole numbers. One matrix multiply is off by 6.5e-3 relative to fp64.</p>
 </div>
 
-<div class="grid2">
-<div class="card" style="margin:1.4rem 0 0"><h3>Less work per step</h3><p style="margin-top:0">Fewer needless steps: stop when the block is stable, and use CUDA graphs so each step is launched as one precompiled unit. With 32 steps instead of 64 the lab's own table shows 6.5 tokens per forward vs 4.8 at the same quality.</p></div>
-<div class="card" style="margin:1.4rem 0 0"><h3>Cheaper clean estimate</h3><p style="margin-top:0">The "clean estimate" is a weighted average of embedding rows. Usually only a few words matter, so I gather just those rows (sparse top-p), and fall back to the full multiply for noisy early steps where the nucleus is huge.</p></div>
+<div class="card" id="faster">
+<h3>Idea 2: move less data</h3>
+<p style="margin-top:0">Once the calculating is cheap, the GPU mostly <b>waits for data</b>. Reading the weights from its memory takes longer than multiplying them. So the engine reads and writes as little as it can.</p>
+<ul class="dul">
+<li><b>Look only at likely words.</b> The model scores ~152,000 words at every step. While the output head calculates those scores, it also notes the best one in every group of 128 words. Picking the words then opens only the groups that matter, and takes 0.1 ms.</li>
+<li><b>Straight to the calculator (SVDQ).</b> The weights are stored in exactly the order the tensor cores read them, so they are never copied to a waiting area first.</li>
+<li><b>Several jobs in one pass (SVDQ).</b> The small correction, the normalizing and SwiGLU happen inside the big matrix multiplies. The numbers are already there, so nothing has to be written out and read back.</li>
+<li><b>Small results (SVDQ).</b> The largest multiply, mlp0, writes only 2.5 MB per layer. That fits in the GPU's fast on-chip memory, next to the weights.</li>
+</ul>
+<p class="cap">Storing data in tensor-core order and merging the correction into other steps are ideas from <a href="https://github.com/nunchaku-ai/nunchaku">Nunchaku</a>; the code is written for this model. The full list, and what didn't help: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#how-the-engine-is-made-fast">RESULTS.md</a>.</p>
 </div>
+
+<div class="card">
+<h3>Idea 3: skip work nobody needs</h3>
+<ul class="dul">
+<li><b>Stop early.</b> When the words stop changing, the remaining steps are skipped. Most blocks need about 17 to 22 passes, not 64.</li>
+<li><b>Launch once.</b> Every step runs the same list of GPU jobs, so I record the list once (a "CUDA graph") and start it with one command instead of many.</li>
+<li><b>Blend only likely words.</b> After each step the model mixes its likely words into a hint for the next step. Usually only a few are likely, so I mix just those. (The technical name is sparse top-p.)</li>
+</ul>
+<p class="cap">You can also cap it at 32 steps instead of 64. The lab's own table shows 6.5 tokens per pass instead of 4.8, at the same quality. Early, noisy steps can have a huge number of likely words; then the engine falls back to the full calculation.</p>
+</div>
+
+<div class="card">
+<h3>The result: time per forward pass</h3>
+<div class="chart" id="newengine"></div>
+<p class="cap">One GSM8K question with the early stop off, middle value of 7 runs. GPTQ v2 has the same format as v1 and has not been run on the RTX 4060.</p>
+</div>
+
 <div class="card" id="tour">
 <h3>How it was made to fit and run fast, step by step</h3>
-<p style="margin-top:0">The same diagram as in section 1. Each step lights up the parts it changed; the gauges show what I measured on the RTX 4060. A dash means I have no separate measurement for that step.</p>
+<p style="margin-top:0">The whole story in 8 steps, on the diagram from section 1. Press <b>Next</b> to move on. Each step lights up the boxes it changed, and the small gauges show what I measured. A dash means I didn't measure that separately.</p>
 <div class="tctl" role="group" aria-label="Walkthrough controls">
 <button type="button" id="t-prev">◀ Prev</button>
 <button type="button" id="t-play">▶ Play</button>
 <button type="button" id="t-next">Next ▶</button>
-<span class="tstep" id="t-step" aria-live="polite">Step 1 of 7</span>
+<span class="tstep" id="t-step" aria-live="polite">Step 1 of 8</span>
 </div>
 <h4 class="ttitle" id="t-title"></h4>
 <p class="ttext" id="t-text"></p>
 <div class="gauges" id="t-gauges"></div>
+<div class="legend tkey" id="t-key" hidden><span><i class="k4"></i>has weights, rounded to 4 bits</span><span><i class="k8"></i>has weights, rounded to 8 bits</span><span><i class="km"></i>just math, nothing to round</span></div>
 <div class="archbox tour-svg" id="t-svg" tabindex="-1"></div>
-<p class="cap">Speeds and scores come from my RESULTS.md and the task eval (64 steps, 3 seeds); the bf16 scores are the lab's published ones.</p>
+<p class="cap">HumanEval (coding) and GSM8K (math) are tests, explained in section 6: higher is better. Speeds are from the RTX 4060 (64 steps, 3 seeds), scores from 8 seeds; the scores for the original model are the lab's published ones.</p>
 </div>
 </section>
 
@@ -253,18 +397,19 @@
 <section id="process">
 <span class="eyebrow">5 · The workflow</span>
 <h2>How I worked</h2>
-<p class="lede">The order mattered more than any single trick: measure first, build second, optimize only against a check.</p>
+<p class="lede">The order mattered more than any single trick: make the answer key first, build second, and only speed things up when a test can catch mistakes.</p>
 <ol class="tl">
-<li data-n="1"><h3>Reference + golden tensors</h3><p>bf16 PyTorch with the official code unchanged, seed 1973, stable-stop 4, temperature 0.3, top-p 0.9. Saved noise, per-step inputs and argmaxes, and per-layer hidden states.</p></li>
-<li data-n="2"><h3>Converter + C++/CUDA runtime</h3><p>Converter packs weights into tensor-core fragment order and precomputes modulation. Runtime: quantized GEMMs, flash attention, fused ops, a GPU sampler, CUDA graphs. Checked layer by layer against the goldens.</p></li>
-<li data-n="3"><h3>Quantization study</h3><p>RTN vs AWQ vs GPTQ, 16-bit vs 8-bit activations, fp8 KV, head precision, mixed per-matrix recipes. Result: W4 GPTQ g128 trunk + W8 head.</p></li>
-<li data-n="4"><h3>W4A8 as the default</h3><p>Only after task evals showed no quality loss, with about 1.4× the throughput.</p></li>
-<li data-n="5"><h3>Task evals with statistics</h3><p>HumanEval-164 and GSM8K-200, 3 seeds each, paired bootstrap CIs and sign tests, serialized on a GPU lock.</p></li>
-<li data-n="6"><h3>The HumanEval gap study</h3><p>Chasing the last 1 to 3 points against the lab number: sampler audit, failure audit, extraction fix, prompt variants.</p></li>
+<li data-n="1"><h3>Make the answer key</h3><p>Run the original model with its official code, unchanged, and record everything it does.</p></li>
+<li data-n="2"><h3>Build the converter and the engine</h3><p>The converter shrinks the model into one file. The engine loads that file and runs it on the GPU. Both are checked against the answer key, layer by layer.</p></li>
+<li data-n="3"><h3>Find the best way to round</h3><p>Compare rounding methods (RTN, AWQ, GPTQ) and try 4 or 8 bits for different parts. Winner: GPTQ at 4 bits for the 34 blocks, 8 bits for the output head.</p></li>
+<li data-n="4"><h3>Make it faster</h3><p>Switch to 8-bit activations (W4A8), about 1.5× the speed. It became the default only after the tests showed no measurable quality loss.</p></li>
+<li data-n="5"><h3>Give it real exams</h3><p>200 math problems and 164 coding problems, three runs each, with statistics to tell a real difference from luck.</p></li>
+<li data-n="6"><h3>Investigate what's left</h3><p>My coding score is a little under the lab's number. I looked for the reason in my code, in the failed answers and in the prompts.</p></li>
 </ol>
+<p class="cap">The boxes below are for experts. Feel free to skip to the results.</p>
 
 <details>
-<summary>Sampler details (block 128, SDE backtrack, argmax, stable-stop 4)</summary>
+<summary>For experts: sampler details (block 128, SDE backtrack, argmax, stable-stop 4)</summary>
 <ul>
 <li><b>Block 128</b>, attention bidirectional inside a block, block-causal across blocks; the prompt is padded so the reply starts on a block boundary.</li>
 <li><b>SDE backtrack</b>: each step re-noises the state with a deterministic schedule (<code>a = 1 − 5(t − t_next)</code>, about 0.9227 for 64 steps), and the model sees the backtracked level, not t. Two fresh noise draws per step.</li>
@@ -275,10 +420,10 @@
 </details>
 
 <details>
-<summary>Evaluation discipline</summary>
+<summary>For experts: how I keep the tests fair</summary>
 <ul>
-<li>HumanEval-164 and GSM8K-200, each with 3 seeds (1973, 1974, 1975), compared to my own earlier runs first and the lab's numbers second.</li>
-<li>Config differences are paired per problem: bootstrap 95% CI and sign test. No config differs from plain GPTQ beyond seed spread.</li>
+<li>HumanEval-164 and GSM8K-200, plus MBPP-200 and SVAMP-200, each with 8 seeds (1973 to 1980).</li>
+<li>Config differences are paired per problem: bootstrap 95% CI and sign test.</li>
 <li>Seed noise is large (about ±2.3 pt on GSM8K-200), so a single run never gates anything.</li>
 <li>HumanEval code runs in a sandbox: <code>python -I</code>, empty env, temp cwd, rlimits, own session, no network namespace where available.</li>
 <li>The laptop's GPU is shared, so all GPU jobs run under a <code>flock</code> lock and never overlap.</li>
@@ -287,15 +432,15 @@
 </details>
 
 <details>
-<summary>The remaining HumanEval gap</summary>
-<p>HumanEval sits 1 to 4 points under the lab number for every config. The original bf16 model does too in my setup, so W4 quantization doesn't explain the gap. What I checked:</p>
+<summary>For experts: the remaining HumanEval gap</summary>
+<p>HumanEval sits 1.5 points under the lab's number. The original bf16 model is also under it in my setup, so W4 quantization doesn't explain the gap. What I checked:</p>
 <ul>
-<li>I ran the original bf16 model on the same 164 problems and 3 seeds. It scores 66.7, and the engine scores 69.7 with the same scorer. The difference is +3.05 points [−0.61, 6.91], p=0.44: no measurable loss from 4-bit, and no proof the engine is better.</li>
-<li>Garbled code, such as <code>range(1 1)</code>, shows up in both. Reading the failed replies, I count 12 for bf16 and 6 for the engine, plus 3 unclear ones. These are small counts and a judgement call.</li>
+<li>I ran the original bf16 model on the same 164 problems and 3 seeds, on an NVIDIA L4. It scores 68.9. On the same seeds the engine scores 68.9 too (0.0 points [−3.66, 3.46], p=1.0): no measurable loss from 4-bit. An earlier run of the original scored 66.7; the two runs differ by no more than noise.</li>
+<li>Garbled code, such as <code>range(1 1)</code>, shows up in both the engine and the original.</li>
 <li>The lab doesn't publish its prompt, code extraction or problem count. I read my sampler against <code>generation_flung.py</code> and found no difference.</li>
-<li>Of 150 failures in 492 (W4A8), 133 are plain wrong logic. A few are an unpaired code fence, which I fixed in the extraction; that accounts for 0.2 to 0.6 pt.</li>
+<li>In an audit of 150 failures, 133 were plain wrong logic. A few are an unpaired code fence, which I fixed in the extraction; that accounts for 0.2 to 0.6 pt.</li>
 <li>Two other prompts I tried (bare stub, EvalPlus-style) scored lower than mine.</li>
-<li>What remains is about 1.0 pt for W4A8 (69.72 vs 70.7), within seed noise (SE of a difference of two 3-seed means ≈ 1.0). For W8 it's about 1.6 pt.</li>
+<li>What remains is 1.5 pt for the default (69.2 over 8 seeds, against 70.7). For scale, the standard error of a difference between two 3-seed means is about 1.0 pt.</li>
 </ul>
 </details>
 </section>
@@ -304,57 +449,97 @@
 <section id="results">
 <span class="eyebrow">6 · Measurements</span>
 <h2>Results</h2>
-<p class="lede">Each dot is one seed, the big dot is the 3-seed mean, and the red line is the lab's bf16 number. Dots that overlap the line or each other mean "no measurable difference". No config differs from plain GPTQ beyond the seed spread.</p>
+<p class="lede">Does the squeezed model still give good answers? I gave it well-known exams in math and coding. In short: <b>I found no measurable loss against the original model.</b></p>
 
-<div class="card">
-<h3>GSM8K accuracy (%)</h3>
-<div class="chart" id="c-gsm"></div>
-<div class="key"><span><i class="l"></i>lab 64 steps + ES: 87.9</span><span><i class="l d"></i>lab 32 steps + ES: 88.5</span><span><i class="dm"></i>3-seed mean</span><span><i class="ds"></i>one seed</span></div>
-<p class="cap">Axis runs 86 to 92, not from zero, so differences look larger than they are. W8-trunk was not run on GSM8K. Every GSM8K result beats the lab number.</p>
+<div class="card" id="exams">
+<h3>The two exams, and how to read the charts</h3>
+<div class="tw"><table>
+<tr><th>exam</th><th>what it asks</th><th>my default engine</th><th>the lab's original</th></tr>
+<tr><td><b>GSM8K</b></td><td>School math word problems. I use 200.</td><td><b>89.2%</b>, about 178 of 200 right</td><td>87.9%</td></tr>
+<tr><td><b>HumanEval</b></td><td>164 small Python tasks. The code has to pass hidden tests.</td><td><b>69.2%</b>, about 113 of 164 right</td><td>70.7% (68.9% when I ran it myself)</td></tr>
+</table></div>
+<ul class="dul">
+<li><b>Why several dots?</b> The model starts from random noise, so each run is a little different, like the same student taking the exam on different days. A <b>seed</b> picks the noise. I run 8 seeds: each small dot is one run, and the big dot is the average.</li>
+<li><b>The red line</b> is the score published by the lab that made the model.</li>
+<li><b>Small gaps mean nothing.</b> A point or two can be pure luck. So I also compare the rows question by question, and none is clearly better or worse than the default.</li>
+<li><b>The rows</b> are three ways to shrink the same model. The <a href="#versions">table below</a> explains them. "The original model" is the full-size one, run by me with 3 seeds.</li>
+</ul>
 </div>
 
 <div class="card">
-<h3>HumanEval accuracy (%)</h3>
+<h3>Math exam: GSM8K, % correct</h3>
+<div class="chart" id="c-gsm"></div>
+<div class="key"><span><i class="l"></i>the lab's score: 87.9</span><span><i class="dm"></i>average</span><span><i class="ds"></i>one seed</span></div>
+<p class="cap">The axis runs from 84 to 92, not from zero, so differences look larger than they are. I have not run the original model on GSM8K.</p>
+</div>
+
+<div class="card">
+<h3>Coding exam: HumanEval, % correct</h3>
 <div class="chart" id="c-he"></div>
-<div class="key"><span><i class="l"></i>lab 64 steps + ES: 70.7</span><span><i class="l d"></i>lab 32 steps + ES: 70.3</span><span><i class="dm"></i>3-seed mean</span><span><i class="ds"></i>one seed</span></div>
-<p class="cap">Axis runs 62 to 72. Every config sits 1 to 4 points under the lab number, and so does the original bf16 model in my setup. The bf16 row uses the current scorer, which gives the default engine 69.72 instead of 69.51.</p>
+<div class="key"><span><i class="l"></i>the lab's score: 70.7</span><span><i class="dm"></i>average</span><span><i class="ds"></i>one seed</span></div>
+<p class="cap">The axis runs from 62 to 72. Every row is under the lab's number, <b>and so is the original model when I run it myself</b>. So the default's gap doesn't come from shrinking the model.</p>
 </div>
 
 <div class="card">
 <h3>Speed: tokens per second</h3>
 <div class="chart" id="c-tps"></div>
 <div class="key"><span><i class="sw" style="background:var(--teal)"></i>GSM8K</span><span><i class="sw" style="background:var(--amber)"></i>HumanEval</span></div>
-<p class="cap">Reply tokens over generation wall time, prefill included. Axis starts at zero. Throughput swings with how soon the stop rule fires, so it's judged over many prompts and seeds.</p>
+<p class="cap">Longer bars are better. Speed depends on the question: the sooner the words settle, the fewer steps it takes. So I average over many questions. Measured on an NVIDIA L4, 5 seeds; on the RTX 4060 the default reaches 134 (GSM8K) and 181 (HumanEval). For the curious: reply tokens divided by total time, including reading the prompt.</p>
+</div>
+
+<div class="card" id="versions">
+<h3>Three sets of weights: GPTQ v1, GPTQ v2 and SVDQ</h3>
+<p style="margin-top:0">I shrank the same model in three ways and gave each the same four exams. <b>v1 is the default.</b> None of the others scores measurably better. SVDQ has the quickest forward pass on the RTX 4060.</p>
+<div class="tw"><table>
+<tr><th></th><th>GPTQ v1 (default)</th><th>GPTQ v2</th><th>SVDQ</th></tr>
+<tr><td><b>Sample prompts</b> used to choose the rounding</td><td>6: two chat, two code, two math. The math ones are GSM8K <i>training</i> questions</td><td>256: 128 general, 64 math, 64 code. None from an exam used here</td><td>the same 256</td></tr>
+<tr><td><b>Weights</b></td><td>4-bit</td><td>4-bit</td><td>4-bit, plus a small 16-bit correction</td></tr>
+<tr><td><b>Activations</b></td><td>8-bit</td><td>8-bit</td><td>4-bit</td></tr>
+<tr><td>HumanEval (code)</td><td><b>69.2%</b></td><td>66.5%</td><td>65.4%</td></tr>
+<tr><td>GSM8K (math)</td><td><b>89.2%</b></td><td>88.9%</td><td>88.6%</td></tr>
+<tr><td>MBPP (code)</td><td><b>67.7%</b></td><td>66.9%</td><td>66.6%</td></tr>
+<tr><td>SVAMP (math)</td><td>85.4%</td><td>85.8%</td><td><b>87.8%</b></td></tr>
+<tr><td>All 764 questions</td><td>78.3%</td><td>77.5%</td><td>77.6%</td></tr>
+<tr><td>Compared to v1</td><td>–</td><td>−0.8 points (−2.0 to +0.5)</td><td>−0.6 points (−2.2 to +0.9)</td></tr>
+<tr><td>Time per forward pass, RTX 4060</td><td>33.3 ms</td><td>not measured (same format as v1)</td><td><b>27.9 ms</b></td></tr>
+<tr><td>Time per forward pass, L4</td><td>25.0 ms</td><td>25.5 ms</td><td><b>24.5 ms</b></td></tr>
+<tr><td>Speed on an L4, HumanEval / GSM8K</td><td>231 / 170 tok/s</td><td>233 / 176 tok/s</td><td>216 / 169 tok/s</td></tr>
+<tr><td>Speed on an L4, MBPP / SVAMP</td><td>147 / 144 tok/s</td><td>146 / 143 tok/s</td><td>117 / 142 tok/s</td></tr>
+<tr><td>GPU memory</td><td>7040 MB</td><td>7040 MB</td><td>7709 MB</td></tr>
+<tr><td>Ready to run</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_gptq_v2.eng">4.61 GB file</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/resolve/main/flung8b_svdq.eng">5.28 GB file</a></td></tr>
+<tr><td>Weights only</td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq">gptq/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/gptq_v2">gptq_v2/</a></td><td><a href="https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main/svdq">svdq/</a></td></tr>
+</table></div>
+<ul class="dul">
+<li><b>What differs between the two GPTQ versions?</b> Only the sample prompts and how the rounding is fitted to them. Size, speed and file format are the same. v2 is the fairer test, because none of its prompts come from an exam. Their scores are too close to call, so v1 stays the default.</li>
+<li><b>What is SVDQ?</b> It rounds the activations to 4 bits too, and adds a small 16-bit correction to each layer to make up for it (<a href="#how-svdq">how it works</a>). It matches v1 on average. The correction is extra work, so the engine does it <a href="#faster">inside the other steps</a>. Each pass is the quickest of the three on the RTX 4060, and about level on the L4. Tokens per second also depend on how long the answers are, so on some exams SVDQ gets fewer. It needs about 0.7 GB more memory.</li>
+<li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
+</ul>
+<p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 5 of those seeds on an NVIDIA L4. v2 has not been run on the RTX 4060. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions-gptq-v1-default-gptq-v2-and-svdq">RESULTS.md</a>. How to use v2 or SVDQ: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
 </div>
 
 <details>
-<summary>Full results table (per-seed numbers, paired CIs, VRAM)</summary>
-<p>GSM8K-200 and HumanEval-164, seeds 1973/1974/1975, 64 steps unless noted. "Paired" is the per-problem difference vs plain GPTQ s64: bootstrap 95% CI and sign test p.</p>
+<summary>For experts: every seed, and the paired comparison</summary>
+<p>64 steps, seeds 1973 to 1980 in order. "Minus v1" is the per-problem difference over all 764 problems: bootstrap 95% CI and sign test p. If the range in brackets includes 0, or p is large, there is no evidence of a real difference.</p>
 <div class="tw"><table>
-<tr><th>config</th><th>GSM8K</th><th>HumanEval</th><th>paired HE vs gptq</th><th>fwd/blk GSM8K / HE</th><th>tok/s GSM8K / HE</th><th>peak MB</th></tr>
-<tr><td>gptq s64 (W4A16)</td><td>89.50 (89.5/89.5/89.5)</td><td>68.09 (68.9/66.46/68.9)</td><td>n/a</td><td>21.6 / 16.95</td><td>73.1 / 104.1</td><td>6976</td></tr>
-<tr><td>gptq W4A8 (default)</td><td>88.67 (89.0/87.0/90.0)</td><td>69.51 (68.9/68.9/70.73)</td><td>+1.42 [−0.81, 3.86] p=0.66</td><td>22.6 / 17.43</td><td>103.7 / 147.8</td><td>6978</td></tr>
-<tr><td>gptq, stable-stop 6</td><td>89.50 (90.0/89.0/89.5)</td><td>68.29 (71.34/66.46/67.07)</td><td>+0.20 [−1.63, 2.03] p=1.0</td><td>26.14 / 19.99</td><td>63.1 / 84.5</td><td>6976</td></tr>
-<tr><td>gptq s32</td><td>89.50 (89.5/90.0/89.0)</td><td>66.66 (64.63/67.68/67.68)</td><td>not paired (steps differ)</td><td>17.23 / 13.13</td><td>88.4 / 123.4</td><td>6930</td></tr>
-<tr><td>W8 qkv+proj, fp8 KV</td><td>89.83 (88.0/91.0/90.5)</td><td>66.87 (68.29/67.07/65.24)</td><td>−1.22 [−4.67, 2.24] p=0.86</td><td>21.72 / 17.42</td><td>74.3 / 99.6</td><td>6807</td></tr>
-<tr><td>W8 proj + down 18-33, fp8 KV</td><td>89.67 (87.5/90.5/91.0)</td><td>68.09 (68.9/65.85/69.51)</td><td>0.00 [−2.64, 2.64] p=1.0</td><td>21.44 / 17.13</td><td>77.4 / 100.7</td><td>6427</td></tr>
-<tr><td>W8 trunk, fp8 KV, ctx 1024</td><td>not run</td><td>68.90 (69.51/67.68/69.51)</td><td>+0.81 [−3.05, 4.88] p=0.73</td><td>n/a / 15.63</td><td>n/a / 106.9</td><td>7803</td></tr>
-<tr><td>original bf16, my setup (current scorer)</td><td>not run</td><td>66.67 (65.24/66.46/68.29)</td><td>not paired vs gptq; W4A8 vs bf16: +3.05 [−0.61, 6.91] p=0.44</td><td>n/a</td><td>n/a</td><td>n/a</td></tr>
-<tr><td><b>lab (bf16), 64+ES / 32+ES</b></td><td><b>87.9 / 88.5</b></td><td><b>70.7 / 70.3</b></td><td></td><td></td><td></td><td></td></tr>
+<tr><th>weights</th><th>HumanEval</th><th>GSM8K</th><th>MBPP</th><th>SVAMP</th><th>minus v1</th></tr>
+<tr><td>GPTQ v1 (default)</td><td><b>69.21</b> (67.7 67.7 71.3 69.5 71.3 69.5 69.5 67.1)</td><td><b>89.19</b> (87.5 89.5 90.5 89.0 90.5 88.5 88.0 90.0)</td><td><b>67.69</b> (67.0 67.5 68.5 67.0 68.5 68.0 67.0 68.0)</td><td><b>85.38</b> (85.5 84.5 84.5 85.5 87.0 85.5 85.5 85.0)</td><td>–</td></tr>
+<tr><td>GPTQ v2</td><td><b>66.46</b> (63.4 66.5 70.1 64.6 68.3 64.6 66.5 67.7)</td><td><b>88.88</b> (88.5 89.5 88.0 90.5 88.5 89.0 90.0 87.0)</td><td><b>66.88</b> (67.5 68.0 63.0 67.0 67.0 68.0 66.0 68.5)</td><td><b>85.81</b> (86.0 85.5 85.0 86.5 87.0 85.0 86.5 85.0)</td><td>−0.77 [−2.01, 0.49] p=0.42</td></tr>
+<tr><td>SVDQ</td><td><b>65.40</b> (64.6 68.3 63.4 67.1 66.5 64.6 65.9 62.8)</td><td><b>88.62</b> (88.5 90.0 86.0 88.5 88.5 89.5 89.0 89.0)</td><td><b>66.56</b> (65.0 66.5 66.0 66.5 66.5 66.0 69.0 67.0)</td><td><b>87.75</b> (89.5 87.5 87.0 87.0 88.0 88.0 87.0 88.0)</td><td>−0.64 [−2.18, 0.90] p=0.35</td></tr>
+<tr><td>original bf16, my setup, 3 seeds</td><td><b>68.90</b> (68.9 69.5 68.3)</td><td>not run</td><td>not run</td><td>not run</td><td>engine minus bf16 on HumanEval, same seeds: 0.0 [−3.66, 3.46] p=1.0</td></tr>
+<tr><td><b>lab (bf16), 64 steps + early stop</b></td><td><b>70.7</b></td><td><b>87.9</b></td><td></td><td></td><td></td></tr>
 </table></div>
-<p>The plain gptq rows were measured with fp16 activations; the default is now W4A8. On GSM8K, W4A8 vs gptq is −0.83 [−2.17, 0.5], p=0.42.</p>
-<p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 98.47% / 96.82%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with W4A8 and with fp8 KV.</p>
+<p><b>Parity vs the bf16 goldens</b> (teacher-forced argmax agreement, one prompt): W4 RTN 97.8%, W4 GPTQ 98.6% (64 steps) / 97.6% (32 steps), W4A8 (default) 98.54% / 97.49%, W8 trunk 99.75%. A code word hidden in a 3791-token prompt is recalled with the default path, with 16-bit activations and with fp8 KV.</p>
 </details>
 
 <details>
-<summary>Quantization study table (fake-quant replay of the goldens)</summary>
+<summary>For experts: quantization study table (fake-quant replay of the goldens)</summary>
 <div class="tw"><table>
 <tr><th>config</th><th>argmax agreement vs bf16</th></tr>
 <tr><td>bf16 floor (GEMM-order noise)</td><td>0.9956</td></tr>
 <tr><td>W4 RTN</td><td>0.9538</td></tr>
 <tr><td>W4 AWQ</td><td>0.9550</td></tr>
 <tr><td>W4 GPTQ</td><td>0.9580</td></tr>
-<tr><td>W4 GPTQ + A8</td><td>0.9531</td></tr>
+<tr><td>W4 GPTQ + A8 (per token, all four matrices)</td><td>0.9531</td></tr>
 <tr><td>head W8 (per-row)</td><td>0.9978</td></tr>
 <tr><td>head W4 g128</td><td>0.9785</td></tr>
 <tr><td>KV fp8 e4m3 per-head</td><td>0.9933</td></tr>
@@ -367,21 +552,22 @@
 <section id="arch">
 <span class="eyebrow">7 · Code map</span>
 <h2>The pipeline in the code</h2>
+<p class="lede">This part is for people who want to read the source. The boxes show the path from the original model to your answer.</p>
 <div class="pipe">
-<div><b>bf16 weights</b><span>safetensors, 18 GB</span></div>
-<div><b>convert.py</b><span>GPTQ W4 / W8, packed for tensor cores</span></div>
+<div><b>Original model</b><span>bf16 weights, 18 GB</span></div>
+<div><b>convert.py</b><span>shrinks the weights, packs them for the GPU</span></div>
 <div><b>flung8b.eng</b><span>one file, 4.61 GB</span></div>
-<div><b>CUDA runtime</b><span>GEMM, attention, ops, CUDA graphs</span></div>
-<div><b>Sampler</b><span>noise, SDE backtrack, argmax</span></div>
-<div><b>Reply text</b><span>tokenizer on the CPU</span></div>
+<div><b>Engine</b><span>runs the model on the GPU (CUDA)</span></div>
+<div><b>Sampler</b><span>adds noise, picks the words</span></div>
+<div><b>Reply text</b><span>tokens turned back into text</span></div>
 </div>
 <p class="cap">Every stage is checked against the bf16 reference and its golden tensors. Each reply block runs up to 64 forwards at 128 tokens, CUDA-graphed, then one clean pass writes its K/V into the cache.</p>
 <ul>
 <li><code>tools/convert.py</code>: packs weights into tensor-core fragment order (W4 g128 trunk, W8 head and input projection, normalized fp16 embedding) and precomputes the modulation tables per (steps, step).</li>
-<li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant or int8 activations).</li>
+<li><code>src/gemm.cu</code>, <code>gemm_a8.cu</code>, <code>gemm_a4.cu</code>: quantized tensor-core GEMM at M=128 (fp16 dequant, int8 activations, or SVDQ's int4 activations plus low-rank branch). <code>src/head.cu</code>: the int8 output head.</li>
 <li><code>src/attn.cu</code>: flash attention with fp16 or fp8 KV. <code>src/ops.cu</code>: adaLN/LN, QK-RMSNorm + RoPE, SwiGLU, residual gates.</li>
-<li><code>src/sampler.cu</code>: Philox noise, SDE backtrack, sparse top-p clean estimate with dense fallback.</li>
-<li><code>src/engine.cu</code>: loading, the forward pass as CUDA graphs, and the generation loop. <code>src/main.cpp</code> builds the <code>flung_engine</code> binary.</li>
+<li><code>src/sampler.cu</code>: Philox noise, SDE backtrack, sparse top-p clean estimate that opens only the vocabulary chunks it needs, with dense fallback.</li>
+<li><code>src/engine.cu</code>: the model as a plain list of steps, and the generation loop. <code>src/flung_ops.h</code> wraps each GPU program as one step, <code>src/rt/</code> runs the steps and records them as CUDA graphs, and <code>src/weights.cpp</code> loads the engine file. <code>src/main.cpp</code> builds the <code>flung_engine</code> binary.</li>
 </ul>
 </section>
 
@@ -389,18 +575,24 @@
 <section id="run">
 <span class="eyebrow">8 · Try it</span>
 <h2>Build and run</h2>
-<p>Needs nvcc 13.5, cmake and ninja, and a CUDA GPU with sm_89 (what I built and measured on).</p>
-<pre><code>cmake -S . -B build -G Ninja &amp;&amp; ninja -C build
+<p>I built it on Linux. You need an NVIDIA RTX 40-series GPU (the code targets "sm_89"; I tested an RTX 4060 and an L4), NVIDIA's CUDA compiler (nvcc 13.5), cmake, ninja, and Python. Paste the commands into a terminal in the project folder. You don't need the 18 GB original: step 2 downloads the ready-made 4.6 GB file.</p>
+<pre><code># 1. build the engine
+cmake -S . -B build -G Ninja &amp;&amp; ninja -C build
 
-# convert bf16 safetensors to the engine file (about 5-10 min, 4.6 GB)
-python tools/convert.py models/flung-8b out/flung8b.eng --gptq golden/quant/gptq
-python tools/check_convert.py models/flung-8b out/flung8b.eng
+# 2. download the ready-made model file and the tokenizer (about 4.6 GB)
+hf download ElectricGoal/flung-8b-engine flung8b_gptq.eng --local-dir out
+mv out/flung8b_gptq.eng out/flung8b.eng
+hf download ElectricGoal/flung-8b-engine tokenizer.json tokenizer_config.json --local-dir models/flung-8b
 
-python tools/flung "What is the capital of France?"     # 64 steps, seed 1973
-python tools/flung "..." --steps 32                      # faster
-python tools/flung "..." --kv-fp8                        # ~9.8k context
-python tools/flung "..." --no-a8                         # fp16 activations</code></pre>
-<p>Tests: GEMM unit test, kernel parity vs an fp32 CPU reference (<code>tests/parity_layers.py</code>), and golden replay (<code>tests/replay_golden.sh natalia_s64</code>). Full details are in the <a href="https://github.com/ElectricGoal/flung_infer_engine#readme">README</a>.</p>
+# 3. ask something
+python tools/flung "What is the capital of France?"
+
+# options
+python tools/flung "..." --steps 32                      # at most 32 steps: faster
+python tools/flung "..." --kv-fp8                        # longer texts (~9.8k tokens)
+python tools/flung "..." --no-a8                         # 16-bit activations: slower</code></pre>
+<p>Want to convert the original model yourself, or use GPTQ v2 or SVDQ? The <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a> shows how, and lists <a href="https://github.com/ElectricGoal/flung_infer_engine#where-the-files-are">where every file is</a>.</p>
+<p class="cap">Tests: GEMM unit test, kernel parity vs an fp32 CPU reference (<code>tests/parity_layers.py</code>), and golden replay (<code>tests/replay_golden.sh natalia_s64</code>).</p>
 </section>
 
 <!-- 9. LIMITS -->
@@ -408,13 +600,14 @@ python tools/flung "..." --no-a8                         # fp16 activations</cod
 <span class="eyebrow">9 · Honest edges</span>
 <h2>Limitations and what's not done</h2>
 <ul>
-<li>Built and measured on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. Nothing else is tested.</li>
-<li>The remaining HumanEval gap to the lab number (about 1 pt for W4A8) is not closed. The original bf16 model falls short in my setup too (66.7 vs 70.7), so quantization doesn't explain it. I couldn't test the lab's exact prompt or extraction because they aren't published.</li>
-<li>Some HumanEval failures are garbled code rather than wrong logic. The original bf16 model does this too, and I see no sign that 4-bit makes it worse.</li>
-<li>W4 free-run trajectories diverge from bf16 earlier than the W8 control does. Throughput also swings with when the stable-stop rule fires.</li>
-<li>The largest-context figures (~9.8k with fp8 KV, ~4.7k with fp16) are interpolated, not measured.</li>
-<li>Reliable recall is about 4k tokens. Longer prompts run, but the model (bf16 too) mostly uses only the last few thousand tokens.</li>
-<li>Converting the original model yourself needs about 7.4 GB of RAM at peak (measured: 7445 MB), so 16 GB is enough. An earlier version that used mmap reads peaked at 11 GB.</li>
+<li><b>Two GPUs only.</b> Built and tuned on one laptop (NVIDIA RTX 4060 with 8 GB, 16 GB RAM, nvcc 13.5). GPTQ v2 and the original model were measured only on an NVIDIA L4. Nothing else is tested.</li>
+<li><b>The coding score is 1.5 points under the lab's</b> (69.2 vs 70.7), and I haven't closed that gap. The original model falls short in my setup too (68.9), so shrinking doesn't explain it. I couldn't copy the lab's exact setup because it isn't published.</li>
+<li><b>Sometimes it writes broken code</b>, such as <code>range(1 1)</code>. The original model does this too, and I see no sign that 4-bit makes it worse.</li>
+<li><b>It won't copy the original word for word.</b> Tiny rounding differences add up, so left to run on its own it can phrase an answer differently. The 8-bit version stays closer for longer.</li>
+<li><b>Speed varies</b> from question to question, because some blocks settle sooner than others.</li>
+<li><b>The longest-text figures are estimates</b> (~9.8k tokens with the 8-bit cache, ~4.7k with the 16-bit one), worked out between measured points.</li>
+<li><b>It reliably remembers about 4k tokens.</b> Longer texts run, but the model (the original too) mostly uses only the last few thousand tokens.</li>
+<li><b>Converting it yourself needs memory:</b> about 7.4 GB of RAM at peak, so a 16 GB computer is enough.</li>
 </ul>
 </section>
 
@@ -428,19 +621,34 @@ python tools/flung "..." --no-a8                         # fp16 activations</cod
 <div><dt>Block</dt><dd>128 tokens handled together. The model writes its reply block by block.</dd></div>
 <div><dt>Flow / denoising model</dt><dd>Starts from noise and removes it step by step until words appear.</dd></div>
 <div><dt>KV cache</dt><dd>Stored keys and values for text already read, so it isn't recomputed.</dd></div>
+<div><dt>Context</dt><dd>How much text the model can keep in mind at once, counted in tokens.</dd></div>
+<div><dt>Weights</dt><dd>The numbers a model learned in training. They don't change while it runs.</dd></div>
+<div><dt>Activations</dt><dd>The numbers flowing through the model while it works on your text.</dd></div>
+<div><dt>Transformer block</dt><dd>One of the 34 identical-looking stages the text passes through. Together they are the "trunk". Not the same as a 128-token block.</dd></div>
+<div><dt>Attention</dt><dd>The part where each token looks at the other tokens to pick up context.</dd></div>
+<div><dt>Matrix multiply (GEMM)</dt><dd>Multiplying big tables of numbers. It's most of the work a model does.</dd></div>
+<div><dt>Tensor cores</dt><dd>Special circuits in the GPU that only do matrix multiplies, very fast.</dd></div>
+<div><dt>CUDA</dt><dd>NVIDIA's toolkit for writing programs that run on its GPUs.</dd></div>
+<div><dt>Argmax</dt><dd>"Take the top choice": the word with the highest score.</dd></div>
+<div><dt>Outlier</dt><dd>A number far bigger than its neighbors. It makes rounding harder.</dd></div>
 <div><dt>bf16 / fp16 / fp8</dt><dd>Number formats using 16 or 8 bits per value. Fewer bits, less memory, a little less precision.</dd></div>
-<div><dt>Quantization</dt><dd>Rounding weights to a few levels (here 16 for 4-bit) and storing small indexes.</dd></div>
+<div><dt>Quantization</dt><dd>Rounding numbers to a few levels (16 levels for 4 bits) so they take less space.</dd></div>
 <div><dt>W4A8</dt><dd>4-bit weights, 8-bit activations (the numbers flowing between layers).</dd></div>
+<div><dt>RTN</dt><dd>Round to nearest: the simplest rounding, each weight on its own.</dd></div>
 <div><dt>GPTQ</dt><dd>A method for choosing the quantized roundings so the layer's output changes as little as possible.</dd></div>
+<div><dt>SVDQ</dt><dd>Rounds weights and activations to 4 bits and adds a small 16-bit correction to each layer.</dd></div>
+<div><dt>Calibration</dt><dd>Running sample prompts through the model to decide how to round its weights. Nothing is trained.</dd></div>
 <div><dt>VRAM</dt><dd>The GPU's own memory. 8 GB on the NVIDIA RTX 4060.</dd></div>
 <div><dt>tok/s</dt><dd>Reply tokens generated per second.</dd></div>
-<div><dt>Seed</dt><dd>Starting value of the random noise. Different seeds give different replies, so I average 3.</dd></div>
+<div><dt>Seed</dt><dd>Starting value of the random noise. Different seeds give different replies, so I average several.</dd></div>
 <div><dt>Golden tensors</dt><dd>Recorded numbers from the trusted reference, used as the answer key.</dd></div>
-<div><dt>pass@1</dt><dd>Share of HumanEval problems whose generated code passes all tests on one try.</dd></div>
+<div><dt>GSM8K</dt><dd>An exam of school math word problems.</dd></div>
+<div><dt>HumanEval</dt><dd>An exam of 164 small Python tasks. The score is the share solved on the first try ("pass@1").</dd></div>
+<div><dt>MBPP / SVAMP</dt><dd>A second coding exam and a second math exam. I use 200 questions of each.</dd></div>
 </dl>
 </section>
 
 </main>
-<footer><div class="wrap">Source: <a href="https://github.com/ElectricGoal/flung_infer_engine">ElectricGoal/flung_infer_engine</a>. Every number here comes from <code>RESULTS.md</code>, <code>eval/README.md</code>, <code>PLAN.md</code>, <code>SAMPLER_NOTES.md</code> and the golden READMEs in the repo, except the clearly labeled illustrative examples.</div><p class="credit">Background: Bliss by Charles O'Rear, Windows XP wallpaper (C:\Windows\Web\Wallpaper\Bliss.bmp), used under fair use. Source: <a href="https://en.wikipedia.org/wiki/Special:Redirect/page/79608179">https://en.wikipedia.org/wiki/Special:Redirect/page/79608179</a></p></footer>
+<footer><div class="wrap">Source: <a href="https://github.com/ElectricGoal/flung_infer_engine">ElectricGoal/flung_infer_engine</a>. Every number here comes from <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md">RESULTS.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/eval/README.md">eval/README.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/PLAN.md">PLAN.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/SAMPLER_NOTES.md">SAMPLER_NOTES.md</a> and the <a href="https://github.com/ElectricGoal/flung_infer_engine/tree/main/golden">golden READMEs</a> in the repo, except the clearly labeled illustrative examples.</div><p class="credit">Background: Bliss by Charles O'Rear, Windows XP wallpaper (C:\Windows\Web\Wallpaper\Bliss.bmp), used under fair use. Source: <a href="https://en.wikipedia.org/wiki/Special:Redirect/page/79608179">https://en.wikipedia.org/wiki/Special:Redirect/page/79608179</a></p></footer>
 </body>
 </html>

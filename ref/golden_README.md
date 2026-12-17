@@ -5,6 +5,14 @@ Produced by `ref/golden.py` on the laptop with the **official** `modeling_flung.
 `ref/stream_model.py`), CUDA bf16 autocast exactly as `_autocast`. Seed 1973, stable_stop 4,
 temperature 0.3, top_p 0.9, max_new_tokens 1024.
 
+Only the `manifest.json` files are in git. The tensor dumps are many GB and not published; make them with the original model in
+`models/flung-8b` and an NVIDIA GPU (existing runs are skipped, so write to a new folder):
+
+```sh
+python ref/golden.py --out out/golden                                   # golden runs, 32 and 64 steps
+python ref/golden.py --set calib --steps 32 --out out/golden/calib      # the six calibration runs of GPTQ v1
+```
+
 All tensors are `.safetensors`; metadata is `manifest.json`. Load in C++ with any safetensors
 reader (8-byte LE header length + JSON header + raw little-endian data).
 

@@ -84,12 +84,14 @@ __global__ void __launch_bounds__(THREADS, 1)
       cp_async16(sa + r * BK + ((c ^ (r & 7)) << 3), A + static_cast<size_t>(r) * K + kt * BK + c * 8);
     }
     // B: units (nb, kb) for nb in block, kb = 2*kt, 2*kt+1 (contiguous in global per nb)
+    // For BITS=8 (32B/lane) and BITS=16 (64B/lane), swizzle 16B chunks within each lane to avoid 2/4-way bank conflicts.
     uint8_t* sb = base + G::A_STAGE;
     constexpr int CH_PER_NB = 2 * G::UNIT_BYTES / 16;
     for (int idx = tid; idx < (BN / 32) * CH_PER_NB; idx += THREADS) {
       const int j = idx / CH_PER_NB, c = idx % CH_PER_NB;
       const uint8_t* src = W + (static_cast<size_t>(nb0 + j) * KB + 2 * kt) * G::UNIT_BYTES + c * 16;
-      cp_async16(sb + j * 2 * G::UNIT_BYTES + c * 16, src);
+      const int cs = BITS == 8 ? (c ^ ((c >> 3) & 1)) : BITS == 16 ? (c ^ ((c >> 3) & 3)) : c;
+      cp_async16(sb + j * 2 * G::UNIT_BYTES + cs * 16, src);
     }
     if constexpr (BITS < 16) {
       half* ss = reinterpret_cast<half*>(sb + G::B_STAGE);
@@ -133,9 +135,13 @@ __global__ void __launch_bounds__(THREADS, 1)
 #pragma unroll
     for (int u = 0; u < 2; u++) {  // two 32-k units per tile
       uint32_t wds[BITS];
-      const uint4* src = reinterpret_cast<const uint4*>(sb + u * G::UNIT_BYTES + lane * G::LANE_BYTES);
+      const uint4* ubase = reinterpret_cast<const uint4*>(sb + u * G::UNIT_BYTES);
 #pragma unroll
-      for (int i = 0; i < BITS / 4; i++) reinterpret_cast<uint4*>(wds)[i] = src[i];
+      for (int i = 0; i < BITS / 4; i++) {
+        const int ci = lane * (BITS / 4) + i;
+        const int cs = BITS == 8 ? (ci ^ ((lane >> 2) & 1)) : BITS == 16 ? (ci ^ ((lane >> 1) & 3)) : ci;
+        reinterpret_cast<uint4*>(wds)[i] = ubase[cs];
+      }
       uint32_t b[8][2];
       decode_unit<BITS>(wds, s2, m2, b);
 #pragma unroll
@@ -196,7 +202,7 @@ void launch(const half* A, const QLinear& W, float* C, int splits, cudaStream_t 
 }  // namespace
 
 void gemm(const half* A, const QLinear& W, float* C, int splits, cudaStream_t st) {
-  if (W.N % BN || W.K % GROUP) {
+  if (W.N % BN || W.K % (W.bits == 16 ? BK : GROUP)) {
     fprintf(stderr, "gemm: unsupported shape N=%d K=%d\n", W.N, W.K);
     exit(1);
   }

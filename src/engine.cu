@@ -15,20 +15,30 @@
 using flung::Arrival;
 using flung::Attention;
 using flung::Backtrack;
+using flung::ChunkMax;
 using flung::CleanEmbed;
 using flung::CleanEstimate;
 using flung::FinalLn;
+using flung::HeadW8A8;
 using flung::Linear;
+using flung::LinearW4A4;
+using flung::LinearW4A8;
+using flung::LnGluW4A4;
+using flung::LnLinearW4A4;
 using flung::LnMod;
+using flung::LnModQuant;
 using flung::Noise;
 using flung::QkvPost;
+using flung::QuantAct;
 using flung::Residual;
 using flung::Swiglu;
+using flung::SwigluQuant;
 using rt::Tensor;
 
 namespace {
 
 constexpr int SPLIT_QKV = 2, SPLIT_PROJ = 4, SPLIT_MLP0 = 1, SPLIT_MLP2 = 5, SPLIT_SCP = 4;
+constexpr int SPLIT4_QKV = 1, SPLIT4_PROJ = 2, SPLIT4_MLP2 = 2;  // W4A4
 constexpr int NUCLEUS_CAP = 16384;
 constexpr int ROPE_MAX = 16384 + 2 * BLK;
 
@@ -61,10 +71,12 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
 
   embed_ = w_.as<half>("embed");
   scp_ = w_.linear("self_cond_proj");
+  scp_.acc16 = acc16;
   scp_bias_ = w_.as<float>("self_cond_proj.bias");
   head_ = w_.linear("output_head.proj");
   head_.acc16 = acc16 && getenv("FLUNG_HEAD_ACC32") == nullptr;
   head_bias_ = w_.as<float>("output_head.bias");
+  head_a8_ = a8_ && head_.acc16 && head_.bits == 8 && !head_.abits;  // --no-a8, --acc32: the fp16 head
   mod_ = w_.as<half>("mod." + tab);
   mod_clean_ = w_.as<half>("mod.clean");
   for (int l = 0; l < L_; l++) {
@@ -73,7 +85,11 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
     proj_.push_back(w_.linear(b + "attn.proj"));
     mlp0_.push_back(w_.linear(b + "mlp.0"));
     mlp2_.push_back(w_.linear(b + "mlp.2"));
-    for (auto* v : {&qkv_, &proj_, &mlp0_, &mlp2_}) v->back().acc16 = acc16;
+    if (mlp0_[l].abits == 4) pair_glu(mlp0_[l]);
+    for (auto* v : {&qkv_, &proj_, &mlp0_, &mlp2_}) {
+      v->back().acc16 = acc16;
+      if (v->back().abits != qkv_[0].abits) throw std::runtime_error("W4A4 must cover all trunk linears or none: " + b);
+    }
     qn_.push_back(w_.as<float>(b + "q_norm"));
     kn_.push_back(w_.as<float>(b + "k_norm"));
   }
@@ -96,6 +112,9 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   rt_.buf("nucleus.w", sizeof(float) * BLK * kcap_);
   rt_.buf("nucleus.count", sizeof(int) * BLK);
   rt_.buf("argmax", sizeof(int) * BLK);
+  rt_.buf("logits", sizeof(float) * BLK * V_);
+  rt_.buf("chunk_keys", sizeof(unsigned long long) * BLK * (V_ / VCHUNK));
+  if (qkv_[0].abits == 4) rt_.buf("ln_stats", sizeof(float2) * BLK);
   {  // RoPE table exactly as _rope(): angle in float64, cos/sin rounded to fp32
     std::vector<float2> rope(static_cast<size_t>(ROPE_MAX) * (HD / 2));
     for (int p = 0; p < ROPE_MAX; p++)
@@ -106,11 +125,15 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
       }
     rt_.constant("rope", rope.data(), rope.size() * sizeof(float2));
   }
-  CK(cudaMallocHost(&params_host_, sizeof(FwdParams)));
+  CK(cudaMallocHost(&ids_host_, BLK * sizeof(int)));
+  CK(cudaMallocHost(&cnt_host_, BLK * sizeof(int)));
   init_forward();
 }
 
-Engine::~Engine() { cudaFreeHost(params_host_); }
+Engine::~Engine() {
+  cudaFreeHost(ids_host_);
+  cudaFreeHost(cnt_host_);
+}
 
 // Init by one forward (WeaveLayer 3.4): every Op runs once, eagerly, at the largest block (128 rows) on dummy inputs.
 // That builds the Ops and their buffers (and autotunes); freeze() then zeroes all state and fixes the addresses.
@@ -138,36 +161,54 @@ double Engine::vram_used_mb() const {
   return (tot - fr) / 1e6;
 }
 
-// Trunk linear: fp16-dequant GEMM, or W4A8 when a8_ and this op's bit is in a8_mask_.
-Tensor& Engine::lin(const std::string& id, const QLinear& W, int splits, int op, Tensor& x) {
-  return rt_.op<Linear>(id, W, autotune_ ? 0 : splits, "c", a8_ && (a8_mask_ >> op & 1))(x);
-}
-
 // The model, as code (WeaveLayer 3.3). One graph region per variant: "clean" (no head) and "denoise".
+// Trunk linears run W4A4 (SVDQ files), W4A8, or with fp16 activations (--no-a8, FLUNG_A8_MASK).
 void Engine::trunk(bool head, bool eager) {
   if (!rt_.region_begin(head ? "denoise" : "clean", eager)) return;
   Tensor &h = rt_.get("h"), &kc = rt_.get("kv.k"), &vc = rt_.get("kv.v"), &rope = rt_.get("rope");
+  const bool a4 = qkv_[0].abits == 4;
+  Tensor* stats = a4 ? &rt_.get("ln_stats") : nullptr;
   const int kv_mode = kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0;
   const size_t hbytes = sizeof(float) * BLK * D;
+  auto sp = [&](int splits) { return autotune_ ? 0 : splits; };
 
-  Tensor& sc = rt_.op<Linear>("scp", scp_, SPLIT_SCP, "c", false)(rt_.get("xin"));
-  rt_.op<Residual>("scp.res", 0, 0, scp_bias_)(h, sc);
+  Tensor& sc = rt_.op<Linear>("scp", scp_, SPLIT_SCP, "c")(rt_.get("xin"));
+  rt_.op<Residual>("scp.res", 0, 0, scp_bias_)(h, sc, stats);
   rt_.probe(h, hbytes);
   for (int l = 0; l < L_; l++) {
     const std::string p = "l" + std::to_string(l) + ".";
-    Tensor& a1 = rt_.op<LnMod>(p + "ln1", "act", l, 0)(h);
-    Tensor& qkv = lin(p + "qkv", qkv_[l], SPLIT_QKV, 0, a1);
+    const QLinear &Wqkv = qkv_[l], &Wproj = proj_[l], &W0 = mlp0_[l], &W2 = mlp2_[l];
+    Tensor& qkv =
+        a4                ? rt_.op<LnLinearW4A4>(p + "qkv", Wqkv, sp(SPLIT4_QKV), "c", l, 0)(h, *stats)
+        : use_a8(Wqkv, 0) ? rt_.op<LinearW4A8>(p + "qkv", Wqkv, sp(SPLIT_QKV), "c")(rt_.op<LnModQuant>(p + "ln1", l, 0)(h))
+                          : rt_.op<Linear>(p + "qkv", Wqkv, sp(SPLIT_QKV), "c")(rt_.op<LnMod>(p + "ln1", "act", l, 0)(h));
     Tensor& q = rt_.op<QkvPost>(p + "qkv_post", "q", l, cap_, qn_[l], kn_[l], kv_mode)(qkv, rope, kc, vc);
     Tensor& o = rt_.op<Attention>(p + "attn", "o", l, cap_, kv_fp8_)(q, kc, vc);
-    rt_.op<Residual>(p + "res1", l, 0, nullptr)(h, lin(p + "proj", proj_[l], SPLIT_PROJ, 1, o));
-    Tensor& a2 = rt_.op<LnMod>(p + "ln2", "act", l, 1)(h);
-    Tensor& u = rt_.op<Swiglu>(p + "swiglu", "u")(lin(p + "mlp0", mlp0_[l], SPLIT_MLP0, 2, a2));
-    rt_.op<Residual>(p + "res2", l, 1, nullptr)(h, lin(p + "mlp2", mlp2_[l], SPLIT_MLP2, 3, u));
+    Tensor& proj =
+        a4                 ? rt_.op<LinearW4A4>(p + "proj", Wproj, sp(SPLIT4_PROJ), "c")(o)
+        : use_a8(Wproj, 1) ? rt_.op<LinearW4A8>(p + "proj", Wproj, sp(SPLIT_PROJ), "c")(rt_.op<QuantAct>(p + "proj_q", D)(o))
+                           : rt_.op<Linear>(p + "proj", Wproj, sp(SPLIT_PROJ), "c")(o);
+    rt_.op<Residual>(p + "res1", l, 0, nullptr)(h, proj, stats);
+    Tensor* y;
+    if (a4) {
+      y = &rt_.op<LinearW4A4>(p + "mlp2", W2, sp(SPLIT4_MLP2), "c")(rt_.op<LnGluW4A4>(p + "mlp0", W0, "u", l, 1)(h, *stats));
+    } else {
+      Tensor& c =
+          use_a8(W0, 2) ? rt_.op<LinearW4A8>(p + "mlp0", W0, sp(SPLIT_MLP0), "c")(rt_.op<LnModQuant>(p + "ln2", l, 1)(h))
+                        : rt_.op<Linear>(p + "mlp0", W0, sp(SPLIT_MLP0), "c")(rt_.op<LnMod>(p + "ln2", "act", l, 1)(h));
+      y = use_a8(W2, 3) ? &rt_.op<LinearW4A8>(p + "mlp2", W2, sp(SPLIT_MLP2), "c")(rt_.op<SwigluQuant>(p + "swiglu")(c))
+                        : &rt_.op<Linear>(p + "mlp2", W2, sp(SPLIT_MLP2), "c")(rt_.op<Swiglu>(p + "swiglu", "u")(c));
+    }
+    rt_.op<Residual>(p + "res2", l, 1, nullptr)(h, *y, stats);
     rt_.probe(h, hbytes);
   }
   if (head) {
-    Tensor& a = rt_.op<FinalLn>("final_ln", "act")(h);
-    Tensor& logits = rt_.op<Linear>("head", head_, 1, "logits", false)(a);
+    Tensor &a = rt_.op<FinalLn>("final_ln", "act")(h), &logits = rt_.get("logits"), &keys = rt_.get("chunk_keys");
+    if (head_a8_) {
+      rt_.op<HeadW8A8>("head", head_, head_bias_)(rt_.op<QuantAct>("head_q", D)(a), logits, keys);
+    } else {
+      rt_.op<ChunkMax>("chunk_max", head_bias_, V_)(rt_.op<Linear>("head", head_, 1, "logits")(a), keys);
+    }
     rt_.probe(logits, sizeof(float) * BLK * V_);
   }
   rt_.region_end();
@@ -175,15 +216,12 @@ void Engine::trunk(bool head, bool eager) {
 
 void Engine::estimate(const GenConfig& cfg) {
   rt_.op<CleanEstimate>("estimate", head_bias_, V_, kcap_, embed_)(
-      rt_.get("logits"), cfg.temperature, cfg.top_p, rt_.get("argmax"), rt_.get("nucleus.idx"), rt_.get("nucleus.w"),
+      rt_.get("logits"), rt_.get("chunk_keys"), cfg.temperature, cfg.top_p, rt_.get("argmax"), rt_.get("nucleus.idx"), rt_.get("nucleus.w"),
       rt_.get("nucleus.count"), rt_.get("x0"));
 }
 
 void Engine::set_params(int n, int past, int pos0, const half* mod) {
-  const cudaStream_t st = rt_.main_stream();
-  CK(cudaStreamSynchronize(st));  // params_host_ may still be in flight
-  *params_host_ = FwdParams{n, past, pos0, past + n, mod};
-  CK(cudaMemcpyAsync(rt_.get("params").p, params_host_, sizeof(FwdParams), cudaMemcpyHostToDevice, st));
+  set_fwd_params(rt_.get("params").as<FwdParams>(), n, past, pos0, mod, rt_.main_stream());
 }
 
 void Engine::clean_pass(const int* ids_host, int n, int past, int pos0, const char* tag) {
@@ -284,9 +322,11 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
     run_forward(true, res.blocks == 0 && i == 0 ? "b0s0" : "denoise");
     estimate(cfg);
     if (profile) rt_.profile_end();
-    CK(cudaMemcpyAsync(ids.data(), rt_.get("argmax").p, n * sizeof(int), cudaMemcpyDeviceToHost, st));
-    CK(cudaMemcpyAsync(cnt.data(), rt_.get("nucleus.count").p, BLK * sizeof(int), cudaMemcpyDeviceToHost, st));
+    CK(cudaMemcpyAsync(ids_host_, rt_.get("argmax").p, n * sizeof(int), cudaMemcpyDeviceToHost, st));
+    CK(cudaMemcpyAsync(cnt_host_, rt_.get("nucleus.count").p, BLK * sizeof(int), cudaMemcpyDeviceToHost, st));
     CK(cudaStreamSynchronize(st));
+    std::copy(ids_host_, ids_host_ + n, ids.begin());
+    std::copy(cnt_host_, cnt_host_ + BLK, cnt.begin());
     if (io.steps) {
       std::vector<float> x0h(nd);
       CK(cudaMemcpy(x0h.data(), x0.p, nd * sizeof(float), cudaMemcpyDeviceToHost));
@@ -302,10 +342,15 @@ std::vector<int> Engine::sample_block(int n, int past, int pos0, const GenConfig
     if (!prev.empty()) unchanged = ids == prev ? unchanged + 1 : 0;
     if (i == cfg.steps - 1) return ids;
     prev = ids;
-    if (side) rt_.wait("noise");                      // drawn before an early stop too (RNG stream)
-    else draw_noise(z, n, cfg, draw, io.noise);
+    if (side) rt_.wait("noise");  // before an early stop too: the next block draws into z again
+    if (cfg.stable_stop && unchanged >= cfg.stable_stop) {
+      if (io.noise && fseeko(io.noise, static_cast<off_t>(nd * sizeof(float)), SEEK_CUR) != 0)
+        throw std::runtime_error("noise file seek failed");
+      draw += !side;  // the RNG stream counts the arrival draw; a side draw already did
+      return ids;
+    }
+    if (!side) draw_noise(z, n, cfg, draw, io.noise);
     rt_.op<Arrival>("arrival")(x, x0, z, static_cast<float>(sc[2]));
-    if (cfg.stable_stop && unchanged >= cfg.stable_stop) return ids;
   }
   return io.force ? forced_ids : ids;
 }

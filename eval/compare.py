@@ -1,4 +1,4 @@
-"""Paired per-problem comparison of engine configs on HumanEval (or GSM8K) over 3 seeds.
+"""Paired per-problem comparison of engine configs on HumanEval (or GSM8K) over 3 or more seeds.
 
   python eval/compare.py --task humaneval --steps 64 gptq gptq_ss6 qp_kvfp8 pd_kvfp8   # table vs first tag
   python eval/compare.py --winner gptq gptq_ss6 ...                                    # prints best tag
@@ -51,7 +51,7 @@ def summary(d: dict) -> dict:
 
 
 def paired(a: dict, b: dict, boot: int = 10000) -> dict:
-    common = [p for p in a["per"] if p in b["per"] and len(a["per"][p]) == len(b["per"][p]) == 3]
+    common = [p for p in a["per"] if p in b["per"] and len(a["per"][p]) == len(b["per"][p]) >= 3]
     d = [statistics.mean(b["per"][p].values()) - statistics.mean(a["per"][p].values()) for p in common]
     if not d:
         return {"n_problems": 0}

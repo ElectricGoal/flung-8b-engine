@@ -58,12 +58,27 @@ const void* Weights::ptr(const std::string& name) const {
   return static_cast<const uint8_t*>(dev_) + it->second;
 }
 
-QLinear Weights::linear(const std::string& name) const {
+QLinear Weights::linear(const std::string& name) {
   const Json& m = header_["linears"][name];
   QLinear q;
   q.N = static_cast<int>(m["N"].i()), q.K = static_cast<int>(m["K"].i()), q.bits = static_cast<int>(m["bits"].i());
   q.w = as<uint8_t>(name + ".qweight");
   if (q.bits < 16) q.s = as<half>(name + ".scale"), q.m = as<half>(name + ".min");
+  if (m.has("abits")) {
+    q.abits = static_cast<int>(m["abits"].i()), q.rank = static_cast<int>(m["rank"].i());
+    if (q.abits != 4) throw std::runtime_error(name + ": low-rank linears need 4-bit activations");
+    q.inv_smooth = as<float>(name + ".inv_smooth");
+    if (q.rank) q.down = as<uint8_t>(name + ".down"), q.up = as<uint8_t>(name + ".up");
+    // repack in place: S takes the bytes of s, Z a quarter of those of m
+    const size_t nb = static_cast<size_t>(q.K / 64) * q.N * sizeof(half);
+    uint8_t* tmp = nullptr;
+    CK(cudaMalloc(&tmp, nb + nb / 4));
+    pack_scales_a4(q.s, q.m, tmp, reinterpret_cast<uint32_t*>(tmp + nb), q.N, q.K, nullptr);
+    CK(cudaMemcpy(const_cast<half*>(q.s), tmp, nb, cudaMemcpyDeviceToDevice));
+    CK(cudaMemcpy(const_cast<half*>(q.m), tmp + nb, nb / 4, cudaMemcpyDeviceToDevice));
+    CK(cudaFree(tmp));
+    q.S = q.s, q.Z = reinterpret_cast<const uint32_t*>(q.m), q.s = q.m = nullptr;
+  }
   return q;
 }
 

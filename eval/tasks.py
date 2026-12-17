@@ -1,4 +1,4 @@
-"""GSM8K-200 and HumanEval-subset: prompts, answer extraction, scoring, sandboxed execution."""
+"""GSM8K-200, HumanEval, SVAMP-200 and MBPP-200: prompts, answer extraction, scoring, sandboxed execution."""
 
 from __future__ import annotations
 
@@ -126,7 +126,30 @@ def score_humaneval(item: dict, text: str) -> bool:
     return run_sandboxed(program)[0]
 
 
-TASKS = {"gsm8k": (load_gsm8k, score_gsm8k), "humaneval": (load_humaneval, score_humaneval)}
+# -- SVAMP, MBPP: second math and code benchmark, never used to pick a quantization ----------------
+def load_svamp(n: int = 200) -> list[dict]:
+    from datasets import load_dataset
+
+    ds = load_dataset("ChilleD/SVAMP", split="test")
+    return [{"id": f"svamp/{i}", "messages": gsm8k_messages(f"{ds[i]['Body'].strip().rstrip('.')}. {ds[i]['Question'].strip()}"),
+             "gold": str(ds[i]["Answer"])} for i in range(min(n, len(ds)))]
+
+
+def load_mbpp(n: int = 200) -> list[dict]:
+    from datasets import load_dataset
+
+    ds = load_dataset("google-research-datasets/mbpp", "sanitized", split="test")
+    ask = "{}\nYour code should pass these tests:\n\n{}\n\nReturn the full function in one ```python code block."
+    return [{"id": f"mbpp/{r['task_id']}", "messages": [{"role": "user", "content": ask.format(r["prompt"], "\n".join(r["test_list"]))}],
+             "test": "\n".join(r["test_imports"] + r["test_list"])} for r in ds.select(range(min(n, len(ds))))]
+
+
+def score_mbpp(item: dict, text: str) -> bool:
+    return run_sandboxed(extract_code(text, "") + "\n\n" + item["test"] + "\n")[0]
+
+
+TASKS = {"gsm8k": (load_gsm8k, score_gsm8k), "humaneval": (load_humaneval, score_humaneval),
+         "svamp": (load_svamp, score_gsm8k), "mbpp": (load_mbpp, score_mbpp)}
 # Lab-published bf16 numbers (mean of 3 seeds), README of black-forest-labs/flung-8b.
 BARS = {("gsm8k", 64): 87.9, ("humaneval", 64): 70.7, ("gsm8k", 32): 88.5, ("humaneval", 32): 70.3}
 
@@ -143,6 +166,10 @@ def self_test():
     assert score_humaneval(item, "def f(x):\n    return 2 * x\n```")  # closing fence never opened
     assert score_humaneval(item, "```python\ndef f(x):\n    return 2 * x")  # opening fence never closed
     assert score_humaneval(item, "return 2 * x")  # stripped bare body
+    item = {"test": "import math\nassert f(2) == 4\nassert math.isclose(f(1.5), 3)"}
+    assert score_mbpp(item, "Here it is:\n```python\ndef f(x):\n    return 2 * x\n```")
+    assert not score_mbpp(item, "```python\ndef f(x):\n    return x + 2\n```")
+    assert not score_mbpp(item, "I cannot solve this.")
     print("eval tasks self-test ok")
 
 

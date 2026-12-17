@@ -1,5 +1,6 @@
 // Sampler kernels: Philox noise, SDE backtrack, sparse top-p clean estimate, arrival.
 #include "common.h"
+#include "mma.cuh"
 #include "ops.h"
 
 namespace {
@@ -21,7 +22,9 @@ __global__ void noise_kernel(float* __restrict__ z, int n4, unsigned long long s
   if (i >= n4) return;
   const uint4 r = philox(make_uint4(i, draw, 0x464c554e, 0), make_uint2(uint32_t(seed), uint32_t(seed >> 32)));
   const float s = 2.3283064365386963e-10f;  // 2^-32
-  const float u1 = (r.x + 1.f) * s, u2 = r.y * s, u3 = (r.z + 1.f) * s, u4 = r.w * s;
+  // Clamp u1, u3 strictly below 1.0f so fast_math logf(u) is always < 0 (prevents sqrtf(-eps) -> NaN).
+  const float u1 = fminf((r.x + 1.f) * s, 0.99999994f), u2 = r.y * s;
+  const float u3 = fminf((r.z + 1.f) * s, 0.99999994f), u4 = r.w * s;
   const float a = sqrtf(-2.f * logf(u1)), b = sqrtf(-2.f * logf(u3));
   float s1, c1, s2, c2;
   sincospif(2.f * u2, &s1, &c1);
@@ -49,10 +52,31 @@ __global__ void arrival_kernel(float* __restrict__ x, const float* __restrict__ 
 
 // ---------------------------------------------------------------- top-p clean estimate
 constexpr int NT = 1024, NB = 2048, BCAP = 2048;
+constexpr int CH = VCHUNK, MAXC = 2048;  // vocab chunks with a precomputed max key (from the head or chunk_max)
 constexpr float DMAX = 32.f;
 constexpr float HSCALE = 1099511627776.f;  // 2^40  // bins cover (max - l)/T in [0, 32); mass beyond is < 152k * e^-32
 
 __device__ __forceinline__ int bin_of(float d) { return min(static_cast<int>(d * (NB / DMAX)), NB); }
+
+__device__ __forceinline__ float key_val(unsigned long long k) {
+  const uint32_t u = static_cast<uint32_t>(k >> 32);
+  return __uint_as_float((u & 0x80000000u) ? (u & 0x7fffffffu) : ~u);
+}
+
+// Max key of logits + bias per (row, 128-token chunk), one warp per chunk (the W8A8 head writes these in its epilogue).
+// Every token's d = (mx - l)/T, so its bin, is at least that of its chunk's max, which lets the nucleus kernel skip
+// chunks that cannot hold a kept or histogram token.
+__global__ void chunk_max_kernel(const float* __restrict__ logits, const float* __restrict__ bias, int V,
+                                 unsigned long long* __restrict__ ckey) {
+  const int nc = V / CH, c = blockIdx.x * 8 + (threadIdx.x >> 5), r = blockIdx.y, v = c * CH + (threadIdx.x & 31) * 4;
+  if (c >= nc) return;
+  const float4 x = *reinterpret_cast<const float4*>(logits + static_cast<size_t>(r) * V + v);
+  const float4 b = *reinterpret_cast<const float4*>(bias + v);
+  unsigned long long k = max(max(max_key(x.x + b.x, v), max_key(x.y + b.y, v + 1)),
+                             max(max_key(x.z + b.z, v + 2), max_key(x.w + b.w, v + 3)));
+  for (int o = 16; o; o >>= 1) k = max(k, __shfl_xor_sync(0xffffffffu, k, o));
+  if ((threadIdx.x & 31) == 0) ckey[static_cast<size_t>(r) * nc + c] = k;
+}
 
 // Kept-set description per row, used by the dense fallback when the nucleus overflows the sparse list:
 // v kept iff bin < bstar, or bin == bstar and (d, v) <= (dcut, icut) in (d asc, index asc) order.
@@ -81,7 +105,8 @@ __device__ __forceinline__ T block_reduce(T v, Op op, T* red) {
 
 // One block per row. Kept set = tokens whose preceding (sorted) mass <= top_p, as top_p_mask().
 __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ logits, const float* __restrict__ bias,
-                                                     int V, float invT, float top_p, int* __restrict__ argmax_out,
+                                                     const unsigned long long* __restrict__ ckey, int V, float invT,
+                                                     float top_p, int* __restrict__ argmax_out,
                                                      int* __restrict__ kidx, float* __restrict__ kw,
                                                      int* __restrict__ kcnt, int cap) {
   __shared__ unsigned long long hist[NB];  // fixed-point mass (2^40 = 1): order-independent, deterministic
@@ -89,30 +114,44 @@ __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ l
   __shared__ int bi[BCAP];
   __shared__ float redf[32];
   __shared__ unsigned long long redu[32];
-  __shared__ int s_bstar, s_nb, s_cnt;
+  __shared__ unsigned short cl[MAXC];  // chunks to visit, in vocab order
+  __shared__ int s_bstar, s_nb, s_cnt, s_ncl;
   __shared__ float s_before;
-  const int r = blockIdx.x, tid = threadIdx.x;
+  const int r = blockIdx.x, tid = threadIdx.x, nc = V / CH;
   const float* l = logits + static_cast<size_t>(r) * V;
+  const unsigned long long* ck = ckey + static_cast<size_t>(r) * nc;
 
-  // pass 1: max / first argmax, packed as (ordered float bits << 32) | ~idx
+  // max / first argmax from the chunk maxima
   unsigned long long best = 0;
-  for (int v = tid; v < V; v += NT) {
-    const float x = l[v] + bias[v];
-    uint32_t u = __float_as_uint(x);
-    u = (u & 0x80000000u) ? ~u : (u | 0x80000000u);
-    const unsigned long long key = (static_cast<unsigned long long>(u) << 32) | (0xffffffffu - v);
-    best = key > best ? key : best;
-  }
+  for (int c = tid; c < nc; c += NT) best = max(best, ck[c]);
   best = block_reduce(best, [](auto a, auto b) { return a > b ? a : b; }, redu);
   const int amax = 0xffffffffu - static_cast<uint32_t>(best);
   const float mx = l[amax] + bias[amax];
   for (int i = tid; i < NB; i += NT) hist[i] = 0ull;
   if (tid == 0) argmax_out[r] = amax, s_nb = 0, s_cnt = 0;
-  __syncthreads();
+  // chunks whose max has bin <= bmax: they hold every token with bin <= bmax
+  auto list = [&](int bmax) {
+    if (tid < 32) {
+      int n = 0;
+      for (int c0 = 0; c0 < nc; c0 += 32) {
+        const int c = c0 + tid;
+        const bool f = c < nc && bin_of((mx - key_val(ck[c])) * invT) <= bmax;
+        const unsigned m = __ballot_sync(0xffffffffu, f);
+        if (f) cl[n + __popc(m & ((1u << tid) - 1))] = c;
+        n += __popc(m);
+      }
+      if (tid == 0) s_ncl = n;
+    }
+    __syncthreads();
+    return s_ncl;
+  };
 
-  // pass 2: Z and mass histogram
+  // pass 2: Z and mass histogram over the chunks that hold bins < NB. The rest have e < e^-32 per token, so leaving them
+  // out of Z moves it by < V e^-32 / Z < 2e-9 relative: under fp32 rounding.
+  const int n2 = list(NB - 1);
   float z = 0.f;
-  for (int v = tid; v < V; v += NT) {
+  for (int p = tid; p < n2 * CH; p += NT) {
+    const int v = cl[p / CH] * CH + p % CH;
     const float d = (mx - (l[v] + bias[v])) * invT, e = __expf(-d);
     z += e;
     const int b = bin_of(d);
@@ -146,12 +185,14 @@ __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ l
   __syncthreads();
   const int bstar = s_bstar;
 
-  // pass 3: kept tokens (bins < b*) in vocab order (contiguous chunk per thread + block scan: deterministic);
-  // the crossing bin's members go to smem and are resolved after sorting.
-  const int chunk = (V + NT - 1) / NT, v0 = min(V, tid * chunk), v1 = min(V, v0 + chunk);
+  // pass 3: kept tokens (bins < b*) in vocab order (contiguous range of the chunk list per thread + block scan:
+  // deterministic); the crossing bin's members go to smem and are resolved after sorting.
+  const int n3 = list(top_p >= 1.f ? NB : bstar) * CH;
+  const int per = (n3 + NT - 1) / NT, p0 = min(n3, tid * per), p1 = min(n3, p0 + per);
+  auto vat = [&](int p) { return cl[p / CH] * CH + p % CH; };
   auto bin_at = [&](int v) { return top_p >= 1.f ? -1 : bin_of((mx - (l[v] + bias[v])) * invT); };
   int mine = 0;
-  for (int v = v0; v < v1; v++) mine += bin_at(v) < bstar;
+  for (int p = p0; p < p1; p++) mine += bin_at(vat(p)) < bstar;
   int off = mine;  // inclusive block scan
   for (int o = 1; o < 32; o <<= 1) {
     const int t = __shfl_up_sync(0xffffffffu, off, o);
@@ -171,7 +212,8 @@ __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ l
   __syncthreads();
   off += (tid >= 32 ? wsum[(tid >> 5) - 1] : 0) - mine;
   if (tid == NT - 1) s_cnt = off + mine;
-  for (int v = v0; v < v1; v++) {
+  for (int p = p0; p < p1; p++) {
+    const int v = vat(p);
     const float d = (mx - (l[v] + bias[v])) * invT;
     const int b = top_p >= 1.f ? -1 : bin_of(d);
     if (b < bstar) {
@@ -208,11 +250,18 @@ __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ l
     float before = s_before;
     int cnt = s_cnt;
     RowMeta m{mx, 0.f, -INFINITY, bstar, -1};
-    for (int i = 0; i < nb && before <= top_p * z; i++) {
-      if (cnt < cap) kidx[static_cast<size_t>(r) * cap + cnt] = bi[i], kw[static_cast<size_t>(r) * cap + cnt] = bd[i];
-      cnt++;
-      before += __expf(-bd[i]);
-      m.dcut = bd[i], m.icut = bi[i];
+    if (s_nb > BCAP) {
+      // Crossing bin overflowed smem: deterministically keep the entire crossing bin via dense fallback
+      // instead of dropping tokens in non-deterministic atomicAdd order.
+      m.dcut = INFINITY, m.icut = 0x7fffffff;
+      cnt = max(cnt + s_nb, cap + 1);
+    } else {
+      for (int i = 0; i < nb && before <= top_p * z; i++) {
+        if (cnt < cap) kidx[static_cast<size_t>(r) * cap + cnt] = bi[i], kw[static_cast<size_t>(r) * cap + cnt] = bd[i];
+        cnt++;
+        before += __expf(-bd[i]);
+        m.dcut = bd[i], m.icut = bi[i];
+      }
     }
     s_cnt = cnt;
     g_meta[r] = m;
@@ -270,8 +319,16 @@ void backtrack(float* x, const float* z, const float* hint, half* xin, float a, 
 void arrival(float* x, const float* x0, const float* z, float tn, cudaStream_t st) {
   arrival_kernel<<<BLK * D / 256, 256, 0, st>>>(x, x0, z, tn);
 }
+void chunk_max(const float* logits, const float* bias, int V, unsigned long long* ckey, cudaStream_t st) {
+  chunk_max_kernel<<<dim3((V / CH + 7) / 8, BLK), 256, 0, st>>>(logits, bias, V, ckey);
+}
 void clean_estimate(const float* logits, const float* bias, int V, float temperature, float top_p, int* argmax,
-                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, cudaStream_t st) {
-  nucleus_kernel<<<BLK, NT, 0, st>>>(logits, bias, V, 1.f / temperature, top_p, argmax, kidx, kw, kcnt, cap);
+                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, const unsigned long long* ckey,
+                    cudaStream_t st) {
+  if (V % CH || V / CH > MAXC) {
+    fprintf(stderr, "clean_estimate: V=%d must be a multiple of %d and at most %d\n", V, CH, CH * MAXC);
+    exit(1);
+  }
+  nucleus_kernel<<<BLK, NT, 0, st>>>(logits, bias, ckey, V, 1.f / temperature, top_p, argmax, kidx, kw, kcnt, cap);
   x0_kernel<<<dim3(D / 256, BLK), 256, 0, st>>>(E, kidx, kw, kcnt, cap, logits, bias, V, 1.f / temperature, top_p, x0);
 }
