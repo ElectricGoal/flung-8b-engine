@@ -176,7 +176,16 @@ L4 (`l4_fast_gptq_v2`). The two GPUs give the same replies: 800 of 800 for SVDQ 
 | GPTQ v2 | 66.66 (63.41/66.46/70.12) | 88.67 (88.5/89.5/88.0) | 66.17 (67.5/68.0/63.0) | 85.50 (86.0/85.5/85.0) | -0.39 [-1.31, 0.52] p=0.21 |
 
 - No set shows a measurable loss, but all three moved down. Averaged over the three, the change is -0.49 [-1.08, 0.07]: just inside noise, so a
-  loss of about half a point is possible. The int8 output head is the main approximation all three share.
+  loss of about half a point was possible. The int8 output head is the main approximation all three share, so I tested it on fresh seeds.
+- GPTQ v1, old against new engine, seeds 1976-1980 on an L4 (`l4_head_old`, `l4_head_new`). For v1 the two differ only in the head, the sampler
+  (same result up to rounding) and rounding-level kernel changes. The rule, set before the run: go back to the fp16 head if the range is below 0.
+
+  | | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems, new minus old |
+  |---|---|---|---|---|---|
+  | old | 68.66 | 88.70 | 67.70 | 85.40 | |
+  | new | 69.39 | 89.20 | 67.70 | 85.70 | +0.37 [-0.18, 0.94] p=0.32 |
+
+  So the head stays. This does not cover the kernels only SVDQ uses; for those there are the SVDQ row above and the next check.
 - So I also compared SVDQ per step on the bf16 reference's own inputs (8 golden runs of 4 prompts, 187 steps). Argmax agreement with bf16: old
   93.18%, new 93.15%, difference -0.03 [-0.33, 0.26]. Relative x0 error: 0.217 old, 0.210 new. The int8 head alone changes agreement by -0.02 [-0.06, 0.03].
 
