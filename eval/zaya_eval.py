@@ -54,6 +54,7 @@ def main():
     ap.add_argument("--top-p", type=float, default=1)
     ap.add_argument("--seed", type=int, default=1973)
     ap.add_argument("--n", type=int, default=0, help="first n items only")
+    ap.add_argument("--redo-capped", help="only the items that hit max-new in this earlier results file")
     ap.add_argument("--limit-s", type=float, default=0, help="stop feeding new prompts after this many seconds")
     ap.add_argument("--dump-ids", help="write the prompts' token ids (one line each) to this file and exit")
     ap.add_argument("--summarize", nargs="*")
@@ -68,6 +69,9 @@ def main():
     items = load(200) if args.task == "gsm8k" else load(164, 1)
     if args.n:
         items = items[: args.n]
+    if args.redo_capped:
+        capped = {r["id"] for r in map(json.loads, open(args.redo_capped)) if r["truncated"]}
+        items = [it for it in items if it["id"] in capped]
     think = {"off": False, "on": True, "hybrid": "hybrid"}[args.think]
 
     def encode(it):
