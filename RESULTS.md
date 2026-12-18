@@ -90,6 +90,58 @@ Per-op ms per forward on the L4, from `FLUNG_PROFILE=1` (ungraphed):
 
 SVDQ's GEMM rows include the low-rank branch, quantizing, and most of the norm and SwiGLU work. Orbit was not profiled per op.
 
+## Compared with GGUF files in llama.cpp
+[Luro-FLUNG-8B-Heretic-GGUF](https://huggingface.co/therealluro/Luro-FLUNG-8B-Heretic-GGUF) is FLUNG 8B as GGUF files, with a patch that adds the model and its sampler to llama.cpp.
+I ran its three files that fit fully in 8 GB against the default engine file (Orbit) on the same RTX 4060 laptop, 2026-12-18.
+
+- Same on both sides: HumanEval (164 problems) and GSM8K (first 200), my prompts and grading, seeds 1973-1975, 64 steps, stop rule 4,
+  temperature 0.3, top-p 0.9, at most 1024 new tokens, context 4096.
+- llama.cpp at commit `0a06981` with the patch from that repo, built with CUDA, served by `llama-flung-server`, all 35 layers on the GPU (`-ngl 99`).
+- The runs alternate: one seed with the engine, then the same seed with each GGUF file.
+
+| | Orbit, this engine | IQ4_XS | Q4_K_M | Q3_K_M |
+|---|---|---|---|---|
+| file | 4.46 GB | 5.10 GB | 5.86 GB | 4.79 GB |
+| peak VRAM | 6821 MB | 6722 MB | 7436 MB | 6484 MB |
+| HumanEval, 3 seeds | **68.09** (67.1 68.9 68.3) | 66.26 (65.2 66.5 67.1) | 65.85 (66.5 68.3 62.8) | 61.18 (62.8 58.5 62.2) |
+| GSM8K, 3 seeds | 88.00 (87.5 88.5 88.0) | **90.00** (90.0 90.0 90.0) | 89.00 (89.5 87.5 90.0) | 89.33 (90.5 89.0 88.5) |
+| HumanEval minus Orbit, per problem | | -1.83 [-6.50, +2.64] p=1.00 | -2.24 [-6.71, +2.03] p=0.35 | -6.91 [-12.20, -1.63] p=0.02 |
+| GSM8K minus Orbit, per problem | | +2.00 [-0.33, +4.50] p=0.36 | +1.00 [-1.50, +3.67] p=1.00 | +1.33 [-1.00, +3.67] p=0.33 |
+| s per reply, HumanEval / GSM8K | **0.96 / 0.93** | 2.99 / 2.84 | 2.97 / 3.11 | 3.09 / 3.42 |
+| tok/s, all tokens / all time, HumanEval / GSM8K | **187.9 / 141.7** | 62.5 / 46.2 | 62.3 / 41.6 | 60.2 / 38.3 |
+| tok/s, mean over replies, HumanEval / GSM8K | **222.9 / 162.6** | 74.4 / 56.2 | 75.8 / 50.3 | 74.5 / 46.1 |
+| reply tokens, HumanEval / GSM8K | 180 / 132 | 187 / 131 | 185 / 130 | 186 / 131 |
+| blocks per reply, HumanEval / GSM8K | 1.91 / 1.49 | 1.98 / 1.48 | 1.95 / 1.46 | 1.97 / 1.49 |
+
+Where the time goes, first 30 GSM8K questions, seed 1973 (`llama-flung-cli -v` prints the forwards; the server does not):
+
+| | forwards per block | ms per denoise forward | tok/s |
+|---|---|---|---|
+| Orbit, this engine | 25.4 | 23.6 | 137.9 |
+| IQ4_XS | 25.6 | 69.1 | 46.5 |
+| Q4_K_M | 26.5 | 74.8 | 41.4 |
+| Q3_K_M | 26.8 | 74.7 | 39.5 |
+
+- Time from prompt to last token is 3.0 to 3.7 times shorter with the engine. Both sides write replies of the same length and take the same
+  number of forwards per block, so the whole difference is the time of one forward: 23.6 ms against 69 to 75 ms.
+- Accuracy is level with IQ4_XS and Q4_K_M on both exams. The only difference that is not explained by luck is Q3_K_M on HumanEval (-6.9 points).
+  The GGUF files score 1 to 2 points higher on GSM8K; every interval includes 0.
+- Time: prefill + decode for the engine, wall time of the HTTP request for llama.cpp (the server's own timer agrees within 2 ms). The other
+  speed tables in this file use the mean over replies, which is why 222.9 / 162.6 are close to their 232 / 167.
+- With its automatic choice the llama.cpp runner keeps 1 of 35 layers on the CPU for IQ4_XS and 4 for Q4_K_M on this card; on 3 questions
+  Q4_K_M then ran at 19 tok/s against 42 with all layers on the GPU. The table has all layers on the GPU.
+- I did not profile llama.cpp. On this side a forward is int4 x int4 on integer tensor cores with the weights read in register order, one
+  CUDA graph per forward ([next section](#how-the-engine-is-made-fast)); the GGUF files keep the activations in floating point.
+
+Limits of the comparison:
+- The weights are not the same. That model is an abliterated edit of FLUNG 8B (a rank-50 edit after each block's attention and MLP), so the
+  accuracy rows mix the edit, the quantization and the runner. The original model was not run in llama.cpp.
+- The noise generators differ, so replies agree in length and score, not token for token.
+- Not run: the NVFP4 file (made for RTX 50 cards), Q5_K_M and larger (they do not fit in 8 GB), MBPP, SVAMP, long prompts, other GPUs.
+- Forwards per block of the GGUF files come from 30 questions, not from the whole exams.
+
+Rows: `eval/results/engine_cmp_orbit_*` and `engine_luro_*`. Scripts and logs: `eval/gguf/`. How to repeat: [eval/README.md](eval/README.md#gguf-files-in-llamacpp).
+
 ## How the engine is made fast
 A block is only 128 tokens, so each weight is used few times per read and DRAM reads are a large part of a forward. Most of this is about touching
 memory less.
