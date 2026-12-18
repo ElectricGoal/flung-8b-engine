@@ -16,6 +16,8 @@ c = {
  "mix_qpm4n_d8_noperm": {"orbit": {"w": U, "a": U, "abits": 4, "perm": False, "per": {M2: {**a8, "perm": False}}}},
  "mix_q4n_pmd8": {"orbit": {"w": L, "a": A, "abits": 8, "per": {Q: {"w": U, "a": U, "abits": 4}}}},
  "mix_m4n_qpd8": {"orbit": {"w": L, "a": A, "abits": 8, "per": {M0: {"w": U, "a": U, "abits": 4}}}},
+ "mix_qpm4n_d4g128n": {"orbit": {"w": U, "a": U, "abits": 4, "per": {M2: {"agroup": 128}}}},
+ "mix_qpm4n_d4g128abs": {"orbit": {"w": U, "a": U, "abits": 4, "per": {M2: {"a": A, "agroup": 128}}}},
 }
 print(json.dumps(c))
 PY
