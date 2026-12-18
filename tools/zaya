@@ -19,7 +19,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("prompt")
     ap.add_argument("--model", default=os.path.join(ROOT, "models", "zaya"))
-    ap.add_argument("--engine", default=os.path.join(ROOT, "out", "zaya_orbit.eng"))
+    ap.add_argument("--engine", default=os.path.join(ROOT, "out", "zaya_r8.eng"))
     ap.add_argument("--bin", default=os.path.join(ROOT, "build", "zaya_engine"))
     ap.add_argument("--think", default="off", choices=["off", "on", "hybrid"])
     ap.add_argument("--max-new", type=int, default=1024)
