@@ -28,6 +28,9 @@ using flung::LnLinearW4A4;
 using flung::LnMod;
 using flung::LnModQuant;
 using flung::Noise;
+using flung::OrbitLinear;
+using flung::OrbitLnGlu;
+using flung::OrbitLnLinear;
 using flung::QkvPost;
 using flung::QuantAct;
 using flung::Residual;
@@ -39,6 +42,7 @@ namespace {
 
 constexpr int SPLIT_QKV = 2, SPLIT_PROJ = 4, SPLIT_MLP0 = 1, SPLIT_MLP2 = 5, SPLIT_SCP = 4;
 constexpr int SPLIT4_QKV = 1, SPLIT4_PROJ = 2, SPLIT4_MLP2 = 2;  // W4A4
+constexpr int SPLITO_QKV = 1, SPLITO_PROJ = 2, SPLITO_MLP2 = 3;  // OrbitQuant
 constexpr int NUCLEUS_CAP = 16384;
 constexpr int ROPE_MAX = 16384 + 2 * BLK;
 
@@ -85,10 +89,11 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
     proj_.push_back(w_.linear(b + "attn.proj"));
     mlp0_.push_back(w_.linear(b + "mlp.0"));
     mlp2_.push_back(w_.linear(b + "mlp.2"));
-    if (mlp0_[l].abits == 4) pair_glu(mlp0_[l]);
+    if (mlp0_[l].abits == 4 && !mlp0_[l].orbit) pair_glu(mlp0_[l]);
     for (auto* v : {&qkv_, &proj_, &mlp0_, &mlp2_}) {
       v->back().acc16 = acc16;
-      if (v->back().abits != qkv_[0].abits) throw std::runtime_error("W4A4 must cover all trunk linears or none: " + b);
+      if (v->back().orbit != qkv_[0].orbit || (!qkv_[0].orbit && v->back().abits != qkv_[0].abits))  // orbit: int4/int8 per linear
+        throw std::runtime_error("W4A4 and OrbitQuant must each cover all trunk linears or none: " + b);
     }
     qn_.push_back(w_.as<float>(b + "q_norm"));
     kn_.push_back(w_.as<float>(b + "k_norm"));
@@ -114,7 +119,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   rt_.buf("argmax", sizeof(int) * BLK);
   rt_.buf("logits", sizeof(float) * BLK * V_);
   rt_.buf("chunk_keys", sizeof(unsigned long long) * BLK * (V_ / VCHUNK));
-  if (qkv_[0].abits == 4) rt_.buf("ln_stats", sizeof(float2) * BLK);
+  if (qkv_[0].abits == 4 || qkv_[0].orbit) rt_.buf("ln_stats", sizeof(float2) * BLK);
   {  // RoPE table exactly as _rope(): angle in float64, cos/sin rounded to fp32
     std::vector<float2> rope(static_cast<size_t>(ROPE_MAX) * (HD / 2));
     for (int p = 0; p < ROPE_MAX; p++)
@@ -166,8 +171,8 @@ double Engine::vram_used_mb() const {
 void Engine::trunk(bool head, bool eager) {
   if (!rt_.region_begin(head ? "denoise" : "clean", eager)) return;
   Tensor &h = rt_.get("h"), &kc = rt_.get("kv.k"), &vc = rt_.get("kv.v"), &rope = rt_.get("rope");
-  const bool a4 = qkv_[0].abits == 4;
-  Tensor* stats = a4 ? &rt_.get("ln_stats") : nullptr;
+  const bool a4 = qkv_[0].abits == 4, ob = qkv_[0].orbit;
+  Tensor* stats = a4 || ob ? &rt_.get("ln_stats") : nullptr;
   const int kv_mode = kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0;
   const size_t hbytes = sizeof(float) * BLK * D;
   auto sp = [&](int splits) { return autotune_ ? 0 : splits; };
@@ -179,18 +184,22 @@ void Engine::trunk(bool head, bool eager) {
     const std::string p = "l" + std::to_string(l) + ".";
     const QLinear &Wqkv = qkv_[l], &Wproj = proj_[l], &W0 = mlp0_[l], &W2 = mlp2_[l];
     Tensor& qkv =
-        a4                ? rt_.op<LnLinearW4A4>(p + "qkv", Wqkv, sp(SPLIT4_QKV), "c", l, 0)(h, *stats)
+        ob                ? rt_.op<OrbitLnLinear>(p + "qkv", Wqkv, sp(SPLITO_QKV), "c", l, 0)(h, *stats)
+        : a4              ? rt_.op<LnLinearW4A4>(p + "qkv", Wqkv, sp(SPLIT4_QKV), "c", l, 0)(h, *stats)
         : use_a8(Wqkv, 0) ? rt_.op<LinearW4A8>(p + "qkv", Wqkv, sp(SPLIT_QKV), "c")(rt_.op<LnModQuant>(p + "ln1", l, 0)(h))
                           : rt_.op<Linear>(p + "qkv", Wqkv, sp(SPLIT_QKV), "c")(rt_.op<LnMod>(p + "ln1", "act", l, 0)(h));
     Tensor& q = rt_.op<QkvPost>(p + "qkv_post", "q", l, cap_, qn_[l], kn_[l], kv_mode)(qkv, rope, kc, vc);
     Tensor& o = rt_.op<Attention>(p + "attn", "o", l, cap_, kv_fp8_)(q, kc, vc);
     Tensor& proj =
-        a4                 ? rt_.op<LinearW4A4>(p + "proj", Wproj, sp(SPLIT4_PROJ), "c")(o)
+        ob                 ? rt_.op<OrbitLinear>(p + "proj", Wproj, sp(SPLITO_PROJ), "c")(o)
+        : a4               ? rt_.op<LinearW4A4>(p + "proj", Wproj, sp(SPLIT4_PROJ), "c")(o)
         : use_a8(Wproj, 1) ? rt_.op<LinearW4A8>(p + "proj", Wproj, sp(SPLIT_PROJ), "c")(rt_.op<QuantAct>(p + "proj_q", D)(o))
                            : rt_.op<Linear>(p + "proj", Wproj, sp(SPLIT_PROJ), "c")(o);
     rt_.op<Residual>(p + "res1", l, 0, nullptr)(h, proj, stats);
     Tensor* y;
-    if (a4) {
+    if (ob) {
+      y = &rt_.op<OrbitLinear>(p + "mlp2", W2, sp(SPLITO_MLP2), "c")(rt_.op<OrbitLnGlu>(p + "mlp0", W0, "u", l, 1)(h, *stats));
+    } else if (a4) {
       y = &rt_.op<LinearW4A4>(p + "mlp2", W2, sp(SPLIT4_MLP2), "c")(rt_.op<LnGluW4A4>(p + "mlp0", W0, "u", l, 1)(h, *stats));
     } else {
       Tensor& c =

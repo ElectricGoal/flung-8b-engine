@@ -30,6 +30,21 @@ struct QLinear {
   const uint8_t *down = nullptr, *up = nullptr;  // fp16 fragments, [rank padded to 128, K] and [N, rank]
   const void* S = nullptr;      // scales and 4-bit zeros in fragment order (pack_scales_a4), instead of s and m
   const uint32_t* Z = nullptr;
+  // OrbitQuant linears (gemm_orbit.cu): abits 4 or 8, rotation of the input, one scale and offset per weight row
+  bool orbit = false;
+  uint4 lut = {};               // abits 8: int8 codebook entry of each 4-bit weight code (16 bytes)
+  const float2* wc = nullptr;   // [N] {sw, cw}
+  const int* perm = nullptr;    // [K] input permutation, nullptr: the producer already writes x in permuted order
+  const float* sign = nullptr;  // [K] +-1
+  const int* perm2 = nullptr;   // [K] second RPBH round (not in the paper), nullptr: one round
+  const float* sign2 = nullptr;
+  int hlog = 0;                 // Hadamard block = 2^hlog
+  float step = 0.f;             // activation grid step in units of the token's rms; 0: absmax per token
+};
+
+struct OrbitScratch {
+  uint32_t* a;  // abits 4: [K/64][8][32][4] int4, abits 8: [K/64][8][2][32][4] int8 activations in mma fragment order
+  float2* x;    // [128] {sx, cx}
 };
 
 struct A4Scratch {
@@ -73,5 +88,12 @@ void gemm_a4(const half* x, const QLinear& W, const A4Scratch& b, float* C, int 
 void gemm_a4_ln(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
                 const A4Scratch& b, float* C, int splits, cudaStream_t st);
 void pair_glu(const QLinear& W);
+// gemm_orbit.cu (OrbitQuant W4A4): rotates and quantizes x itself; _ln: x = LN(h) + modulation; _glu: u [128][N/2] = SwiGLU,
+// gate and up columns paired per 32 by the converter.
+void orbit_linear(const half* x, const QLinear& W, const OrbitScratch& b, float* C, int splits, cudaStream_t st);
+void orbit_linear_ln(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                     const OrbitScratch& b, float* C, int splits, cudaStream_t st);
+void orbit_linear_ln_glu(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                         const OrbitScratch& b, half* u, cudaStream_t st);
 void gemm_a4_ln_glu(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
                     const A4Scratch& b, half* u, cudaStream_t st);

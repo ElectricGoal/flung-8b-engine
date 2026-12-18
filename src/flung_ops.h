@@ -102,6 +102,9 @@ class SplitGemm : public FlungOp {
             rt_.buf("a4.vx_fix", sizeof(int) * BLK * BLK).as<int>(),
             rt_.buf("a4.vx", sizeof(half2) * BLK * BLK / 2).as<half2>()};
   }
+  OrbitScratch ob() {  // scratch of the OrbitQuant kernels, shared by all of them
+    return {rt_.buf("ob.act", static_cast<size_t>(BLK) * w_.K * w_.abits / 8).as<uint32_t>(), rt_.buf("ob.x", sizeof(float2) * BLK).as<float2>()};
+  }
   QLinear w_;
 
  private:
@@ -165,6 +168,50 @@ class LnGluW4A4 : public SplitGemm {
     const A4Scratch b = a4();
     Tensor& u = rt_.buf(out_, sizeof(half) * BLK * (w_.N / 2));
     gemm_a4_ln_glu(h.as<const float>(), stats.as<const float2>(), params(), layer_, which_, w_, b, u.as<half>(), stream());
+    done({&h, &stats}, {&u});
+    return u;
+  }
+
+ private:
+  std::string out_;
+  int layer_, which_;
+};
+
+// OrbitQuant W4A4 (gemm_orbit.cu): rotates and quantizes x itself
+class OrbitLinear : public SplitGemm {
+ public:
+  OrbitLinear(Runtime& r, const QLinear& w, int splits, std::string out) : SplitGemm(r, "OrbitLinear", w, splits, std::move(out)) {}
+  Tensor& operator()(const Tensor& x) {
+    const OrbitScratch b = ob();
+    return run({&x}, [&](float* y, int splits) { orbit_linear(x.as<const half>(), w_, b, y, splits, stream()); });
+  }
+};
+
+// LnMod + OrbitLinear; stats: LN statistics of h, from Residual
+class OrbitLnLinear : public SplitGemm {
+ public:
+  OrbitLnLinear(Runtime& r, const QLinear& w, int splits, std::string out, int layer, int which)
+      : SplitGemm(r, "OrbitLnLinear", w, splits, std::move(out)), layer_(layer), which_(which) {}
+  Tensor& operator()(const Tensor& h, const Tensor& stats) {
+    const OrbitScratch b = ob();
+    return run({&h, &stats}, [&](float* y, int splits) {
+      orbit_linear_ln(h.as<const float>(), stats.as<const float2>(), params(), layer_, which_, w_, b, y, splits, stream());
+    });
+  }
+
+ private:
+  int layer_, which_;
+};
+
+// LnMod + OrbitLinear + Swiglu -> u [128][N/2] fp16 (gate and up columns paired by the converter)
+class OrbitLnGlu : public SplitGemm {
+ public:
+  OrbitLnGlu(Runtime& r, const QLinear& w, std::string out, int layer, int which)
+      : SplitGemm(r, "OrbitLnGlu", w, 1, ""), out_(std::move(out)), layer_(layer), which_(which) {}
+  Tensor& operator()(const Tensor& h, const Tensor& stats) {
+    const OrbitScratch b = ob();
+    Tensor& u = rt_.buf(out_, sizeof(half) * BLK * (w_.N / 2));
+    orbit_linear_ln_glu(h.as<const float>(), stats.as<const float2>(), params(), layer_, which_, w_, b, u.as<half>(), stream());
     done({&h, &stats}, {&u});
     return u;
   }
