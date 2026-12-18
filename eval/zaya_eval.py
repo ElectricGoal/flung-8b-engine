@@ -44,7 +44,7 @@ def main():
     ap.add_argument("--task", choices=["gsm8k", "humaneval"])
     ap.add_argument("--out")
     ap.add_argument("--model", default=str(ROOT / "models" / "zaya"))
-    ap.add_argument("--engine", default=str(ROOT / "out" / "zaya_r8.eng"))
+    ap.add_argument("--engine", default=str(ROOT / "out" / "zaya8b_orbit.eng"))
     ap.add_argument("--bin", default=str(ROOT / "build" / "zaya_engine"))
     ap.add_argument("--ar", action="store_true")
     ap.add_argument("--think", default="off", choices=["off", "on", "hybrid"])

@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import orbit as O  # noqa: E402
 from convert import dequant, quantize_rtn  # noqa: E402
 
-MODEL_DIR = Path(os.environ.get("ZAYA_MODEL_DIR", Path.home() / "Workspace/zaya/a/model"))
+MODEL_DIR = Path(os.environ.get("ZAYA_MODEL_DIR", Path(__file__).resolve().parents[1] / "models" / "zaya"))
 BF = torch.bfloat16
 V_CHUNK = 65536
 

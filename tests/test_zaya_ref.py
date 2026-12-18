@@ -1,7 +1,7 @@
 """ref/zaya_ref.py against transformers `ZayaForCausalLM`, both cut to the first 2 and 3 layers of the real checkpoint
 (plus embedding and final norm), on a 30-token prompt, bf16 on the GPU.
 
-    ZAYA_WHO=a bin/gpu -t 15 python tests/test_zaya_ref.py
+    python tests/test_zaya_ref.py
 """
 import sys
 from pathlib import Path

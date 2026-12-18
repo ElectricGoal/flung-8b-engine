@@ -1,5 +1,12 @@
 # ZAYA1.5-8B on the engine: study
 
+## Result
+
+`out/zaya8b_orbit.eng` (6.00 GB; called `zaya_r8.eng` in the logs) runs ZAYA1.5-8B-Diffusion on the RTX 4060 Laptop GPU at 153 tok/s
+with the model's self-speculative decoding and 86 tok/s without, with identical greedy output. Experts are Orbit W4A4, attention has
+int8 weights. Final speeds, the sampling check and the full exams are in [RESULTS.md](../../RESULTS.md#zaya15-8b-diffusion); this
+note has the reference, the quantization study, the design and the checks behind it, in the order I did them.
+
 ## Reference
 
 `ref/zaya_ref.py` is a plain-torch forward of ZAYA1.5-8B written from transformers' `modeling_zaya.py`, with the same
@@ -18,7 +25,7 @@ and to 3 layers, loads the real weights of those layers plus embedding, input sc
 chat prompt (the template with a GSM8K-style question, cut to its first 30 tokens). The same 30 tokens go through `zaya_ref.run(..., n_layers=2|3)`.
 
 ```
-ZAYA_WHO=a bin/gpu -t 15 python tests/test_zaya_ref.py
+python tests/test_zaya_ref.py
 ```
 
 | Layers | max abs diff of logits | mean abs diff | argmax equal | largest |logit| |
@@ -38,12 +45,11 @@ template has its own `<bos>`) and joined, so the answer starts at a clean token 
 (2973 in all), shorter than I expected; 1374 positions predict an answer token.
 
 ```
-cd ~/Workspace/zaya/a/repo
-HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 python ref/zaya_ref.py texts --out ../ref
-ZAYA_WHO=a bin/gpu -t 10 python ref/zaya_ref.py study --texts ../ref/texts.jsonl --out ../ref --variants none,A,B,C,D,E,F,G
+HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 python ref/zaya_ref.py texts --out out/zaya_ref
+python ref/zaya_ref.py study --texts out/zaya_ref/texts.jsonl --out out/zaya_ref --variants none,A,B,C,D,E,F,G
 ```
 
-Files in `~/Workspace/zaya/a/ref/`:
+Files in `out/zaya_ref/` (not in git; the small result files are copied to `eval/zaya/`):
 
 - `texts.jsonl`: one line per text, `src`, `idx`, `ids`, `answer_start` (index of the first answer token).
 - `ref_bf16.npz`: per position, all texts concatenated in order: `argmax` (int32), `top1` (the largest logit), `lse`
@@ -56,7 +62,7 @@ Files in `~/Workspace/zaya/a/ref/`:
 ### Logits of one sequence
 
 ```
-ZAYA_WHO=a bin/gpu -t 10 python ref/zaya_ref.py logits --ids FILE --quant A --out X.npy   # or --quant none
+python ref/zaya_ref.py logits --ids FILE --quant A --out X.npy   # or --quant none
 ```
 
 `FILE` holds one line of space-separated token ids; `X.npy` is fp32 [T, 262272], every position, for the chosen variant.
@@ -89,18 +95,17 @@ included) differs from bf16.
 
 ### Results
 
-Run commands (on the laptop, in `~/Workspace/zaya/a/repo`, each under `ZAYA_WHO=a bin/gpu -t 10`; results in
-`~/Workspace/zaya/a/ref/study_<texts>_<variants>.json`):
+Run commands (results in `eval/zaya/study_<texts>_<variants>.json`):
 
-1. `python ref/zaya_ref.py study --texts ../ref/texts.jsonl --out ../ref --variants none,A,B,C,D,E,F,G`
-2. `... --texts ../ref/texts.jsonl --variants none,Hq,Hv,Ho,Hqkv`
-3. `... --texts ../ref/texts.jsonl --variants none,Cg,A2,A3,C2,G2`
-4. `... --texts ../ref/texts.jsonl --variants none,Hvo,W8`
-5. `... --texts ../ref/texts.jsonl --variants none,W8g,W8s2`
-6. `... --texts ../ref/texts.jsonl --variants none,R8,R8e`
-7. `... --texts ../ref/texts_8.jsonl --variants none,A,B,C,G,Cg`
-8. `... --texts ../ref/texts_8.jsonl --variants none,W8,W8g,Hvo`
-9. `... --texts ../ref/texts_8.jsonl --variants none,R8,R8e`
+1. `python ref/zaya_ref.py study --texts out/zaya_ref/texts.jsonl --out out/zaya_ref --variants none,A,B,C,D,E,F,G`
+2. `... --texts out/zaya_ref/texts.jsonl --variants none,Hq,Hv,Ho,Hqkv`
+3. `... --texts out/zaya_ref/texts.jsonl --variants none,Cg,A2,A3,C2,G2`
+4. `... --texts out/zaya_ref/texts.jsonl --variants none,Hvo,W8`
+5. `... --texts out/zaya_ref/texts.jsonl --variants none,W8g,W8s2`
+6. `... --texts out/zaya_ref/texts.jsonl --variants none,R8,R8e`
+7. `... --texts out/zaya_ref/texts_8.jsonl --variants none,A,B,C,G,Cg`
+8. `... --texts out/zaya_ref/texts_8.jsonl --variants none,W8,W8g,Hvo`
+9. `... --texts out/zaya_ref/texts_8.jsonl --variants none,R8,R8e`
 
 R8 is attention with int8 weights, asymmetric round-to-nearest in groups of 128 along K (`quantize_rtn(w, 8)` + `dequant`),
 no rotation, activations cast to fp16; everything else as A. R8e is R8 with the embedding in bf16.
@@ -218,11 +223,11 @@ found by scanning the shard headers). It follows the R8 recommendation above.
 | draft output layer (`diffusion_output_layer`, 262272 x 2048) | Orbit W4A4 |
 | Markov head w1 [262272, 256] and w2 [256, 262272] | fp16 rows; int8 with one scale per output column |
 
-`out/zaya_r8.eng` is 6.00 GB; conversion took 325 s on the laptop's CPU with a peak RSS of 6.26 GB (from
-`getrusage`, printed by the converter; logs/convert_r8.log). The W4A4-attention file is 5.89 GB.
+`out/zaya8b_orbit.eng` is 6.00 GB; conversion took 325 s on the laptop's CPU with a peak RSS of 6.26 GB (from
+`getrusage`, printed by the converter; `logs/convert_r8.log`). The W4A4-attention file is 5.89 GB.
 
 `tests/zaya_check_convert.py MODEL_DIR ENGINE_FILE LAYER` reads one layer back, undoes the packing, the GLU pairing and the
-rotation, and compares with the checkpoint (layer 7 of `out/zaya_r8.eng`: relative error 0.107 for the W4A4 expert linears, as expected
+rotation, and compares with the checkpoint (layer 7 of `out/zaya8b_orbit.eng`: relative error 0.107 for the W4A4 expert linears, as expected
 for the 4-bit grid on Gaussian rows; 0.006 for the int8 attention; router and convolution weights exact; embedding 0.023;
 logs/check_convert_r8.log).
 
@@ -261,18 +266,18 @@ Prefill runs in chunks of 112 rows; the last chunk carries the canvas, so decodi
 
 ### Checks
 
-All on the laptop (RTX 4060 Laptop, 8 GB), `out/zaya_r8.eng`, logs in `~/Workspace/zaya/a/logs/`.
+All on the laptop (RTX 4060 Laptop, 8 GB), `out/zaya8b_orbit.eng`, logs in `eval/zaya/logs/`.
 
 | Check | Command | Result |
 |---|---|---|
-| Engine vs Python R8 fake quantization, 128 tokens teacher-forced (a prompt and the engine's own reply) | `logs/parity_r8.sh` (engine `--score`, `ref/zaya_ref.py logits --quant R8`, `tests/zaya_parity.py`) | same top-1 93.8%, mean KL 0.066 |
+| Engine vs Python R8 fake quantization, 128 tokens teacher-forced (a prompt and the engine's own reply) | engine `--score`, `ref/zaya_ref.py logits --quant R8`, `tests/zaya_parity.py` on `logs/par.ids` (`batch1.log`) | same top-1 93.8%, mean KL 0.066 |
 | the same, engine vs bf16 / Python R8 vs bf16 | same | 92.2%, KL 0.088 / 93.8%, KL 0.092 |
-| W4A4-attention file vs Python A (same 128 tokens) | `logs/parity.sh` | 85.2%, KL 0.15; engine vs bf16 KL 0.25, Python A vs bf16 KL 0.29 |
-| Greedy speculative == autoregressive, 20 exam prompts x 256 tokens | `tests/zaya_spec_check.sh out/zaya_r8.eng logs/check20.ids 256` | 20 / 20 identical |
-| Sampling: same seed twice; temperature 1e-3 against greedy, 10 prompts x 128 | `tests/zaya_sample_check.sh out/zaya_r8.eng logs/check10.ids 128` | 10 / 10, 10 / 10 |
-| Converter round trip, layer 7 | `tests/zaya_check_convert.py ../model out/zaya_r8.eng 7` | as above |
+| W4A4-attention file vs Python A (same 128 tokens) | the same with `--quant A` (`parity.log`) | 85.2%, KL 0.15; engine vs bf16 KL 0.25, Python A vs bf16 KL 0.29 |
+| Greedy speculative == autoregressive, 20 exam prompts x 256 tokens | `tests/zaya_spec_check.sh out/zaya8b_orbit.eng eval/zaya/logs/check20.ids 256` | 20 / 20 identical |
+| Sampling: same seed twice; temperature 1e-3 against greedy, 10 prompts x 128 | `tests/zaya_sample_check.sh out/zaya8b_orbit.eng eval/zaya/logs/check10.ids 128` | 10 / 10, 10 / 10 |
+| Converter round trip, layer 7 | `tests/zaya_check_convert.py models/zaya out/zaya8b_orbit.eng 7` | as above |
 | Orbit GEMM at 4096 x 2048, 2048 x 2048, 2048 x 1024 | `tests/make_orbit_case.py` + `build/test_orbit` | rel 9e-8 against the emulation |
-| FLUNG unchanged | `flung_check/run.sh`: 4 prompts, binary from main vs this tree, `flung8b_orbit.eng` | identical ids |
+| FLUNG unchanged | 4 prompts, `flung_engine` built from main vs from this tree, `flung8b_orbit.eng` (`flung_check.log`) | identical ids |
 
 The engine and the Python fake quantization do not round in the same places (fp16 activations and accumulation, the
 order of the sums), so they differ by about as much as each differs from bf16, at positions where the top two logits are
@@ -280,14 +285,14 @@ close.
 
 ### Speed and memory
 
-Interleaved runs of the two binaries, 20 exam prompts (10 GSM8K, 10 HumanEval) x 256 new tokens, greedy, `logs/ab.sh`:
+Interleaved runs of the two binaries, 20 exam prompts (10 GSM8K, 10 HumanEval) x 256 new tokens, greedy (`tests/zaya_spec_check.sh`, `batch1.log`):
 
 | | ms per forward | tokens per forward | tok/s |
 |---|---|---|---|
 | autoregressive | 11.6 | 1 | 86 |
 | speculative, 7 drafts | 28.7 | 4.40 | 154 |
 
-Final binary (`logs/batch2.sh`): the same 20 prompts identical, AR 86.1 tok/s, speculative 153.5 tok/s. Number of drafts:
+Final binary (`batch2.log`): the same 20 prompts identical, AR 86.1 tok/s, speculative 153.5 tok/s. Number of drafts:
 4 drafts 135.9 tok/s (3.57 tokens per forward, 26.2 ms), 7 drafts 153.5 (4.40, 28.7 ms), 10 drafts 153.2 (4.70, 30.7 ms);
 7 stays the default.
 
@@ -296,16 +301,18 @@ use about 12 of the 16 experts in each layer, so the expert weights are read abo
 `ZAYA_PROFILE=1` the experts are 13.8 of the 29.5 ms, the int8 head 4.4 ms, the draft output layer 1.4 ms and the
 Markov chain 2.4 ms. In the autoregressive pass the int8 head (537 MB) is 3.8 of 11.7 ms.
 
-VRAM, nvidia-smi peak sampled every 100 ms (`logs/vram.sh`): 6406 MiB with `--ctx 4096` and a 3000-token prompt;
+VRAM, nvidia-smi peak sampled every 100 ms (`batch1.log`): 6406 MiB with `--ctx 4096` and a 3000-token prompt;
 6890 MiB with `--ctx 16384` and a 12000-token prompt (prefill 15.3 s, decode 43.5 tok/s at that length: the attention
 kernel reads the keys once per query head and is slow at long context). The KV cache costs 40 KB per token.
 
 ### Exams
 
+The full exams on the final setting are in [RESULTS.md](../../RESULTS.md#exams). What follows is how the setting was chosen.
+
 `eval/zaya_eval.py`: GSM8K and HumanEval prompts and scoring of `eval/tasks.py`, the model's chat template with thinking
 off (`enable_thinking=False`, so the prompt ends in `<|im_start|>assistant\n<think></think>\n\n`), max-new 1536, ctx
-4096, speculative decoding with 7 drafts, `out/zaya_r8.eng`. Results in `~/Workspace/zaya/a/results/`. To decide between
-settings I used the first 60 problems of each; the full 200 / 164 are left for the final setting.
+4096, speculative decoding with 7 drafts, `out/zaya8b_orbit.eng`. Results of these first runs in `eval/zaya/first60/`. To decide between
+settings I used the first 60 problems of each.
 
 | First 60 | greedy | temperature 0.6, top-p 0.95, seed 1973 |
 |---|---|---|
@@ -318,7 +325,7 @@ Greedy GSM8K over the first 113 problems: 69.0%, 43 replies capped. Every greedy
 right (43 of 43 in the first 60, 70 of 70 in the first 113); almost every capped one is wrong (1 of 17). So the GSM8K
 score at 1536 tokens measures the length of the replies, not the arithmetic.
 
-With a larger budget (`logs/batch2.sh`): the capped greedy replies of the first 60 again, `--max-new 4096 --ctx 8192`.
+With a larger budget (`batch2.log`): the capped greedy replies of the first 60 again, `--max-new 4096 --ctx 8192`.
 GSM8K: 11 of the 17 now right, 8 still reach 4096 tokens (mean 3259 tokens, 81 tok/s, 3.07 tokens per forward); first-60
 score 54 / 60 = 90.0%. HumanEval: 3 of the 6 finish, 2 of them pass; first-60 score 49 / 60 = 81.7%. For the full runs I
 would use greedy with max-new 4096 and ctx 8192 (VRAM stays under 7 GB; peak 6886 MB from the engine).
@@ -336,13 +343,13 @@ start, and I cannot say from this how long it would be.
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build zaya_engine
-python tools/convert_zaya.py MODEL_DIR out/zaya_r8.eng          # CPU, ~6 GB RAM, ~5.5 min
+python tools/convert_zaya.py MODEL_DIR out/zaya8b_orbit.eng          # CPU, ~6 GB RAM, ~5.5 min
 tools/zaya "What is 17 * 23?"                                    # chat (models/zaya -> the checkpoint, for the tokenizer)
-build/zaya_engine out/zaya_r8.eng [--ar] [--temperature 0.6 --top-p 0.95 --seed 1973] < IDS   # one prompt of ids per line, JSON out
-python eval/zaya_eval.py --task gsm8k --out R.jsonl --engine out/zaya_r8.eng [--n 60] [--max-new 4096 --ctx 8192]
-tests/zaya_spec_check.sh out/zaya_r8.eng IDS 256
-tests/zaya_sample_check.sh out/zaya_r8.eng IDS 128
-python tests/zaya_check_convert.py MODEL_DIR out/zaya_r8.eng 7
+build/zaya_engine out/zaya8b_orbit.eng [--ar] [--temperature 0.6 --top-p 0.95 --seed 1973] < IDS   # one prompt of ids per line, JSON out
+python eval/zaya_eval.py --task gsm8k --out R.jsonl --engine out/zaya8b_orbit.eng [--n 60] [--max-new 4096 --ctx 8192]
+tests/zaya_spec_check.sh out/zaya8b_orbit.eng IDS 256
+tests/zaya_sample_check.sh out/zaya8b_orbit.eng IDS 128
+python tests/zaya_check_convert.py MODEL_DIR out/zaya8b_orbit.eng 7
 python tests/test_zaya_ref.py                                    # reference vs transformers, 2 and 3 layers (GPU)
 ```
 
@@ -359,9 +366,25 @@ python tests/test_zaya_ref.py                                    # reference vs 
 - The draft output layer is quantized (Orbit W4A4) and the Markov head's w2 is int8; both only change which drafts are
   proposed, never the output of greedy decoding.
 
+### Sampling with drafts: the distribution
+
+The two self-checks above do not show that sampled speculative decoding has the right distribution. For that I ran one prompt
+(`logs/check20.ids`, line 1) with 1,500 seeds, 8 new tokens, three times: with drafts, and twice autoregressive with other seeds
+(a test build that adds 1 to the seed after every prompt). The total variation distance between the joint distribution of the first
+k tokens with drafts and without is the same as between the two autoregressive runs, at temperature 1 / top-p 1 (188 and 183
+distinct replies) and at 0.6 / 0.95 (6 distinct replies). Table: [RESULTS.md](../../RESULTS.md#speed-memory-equality).
+
+### Ideas for the next round
+
+- A one-row forward that groups rows by expert in a single GEMM launch and fuses the CCA steps: in a trial build this took the
+  autoregressive pass from 11.6 to 8.7 ms (114 tok/s), which would also help the first pass after a prompt.
+- int8 attention with one scale per row and an int8 draft output layer: 0.4 GB smaller file, 0.7 GB less VRAM in a trial
+  build, and slightly more drafts accepted.
+- Conversion on the GPU (about 30 s instead of 5.5 min).
+
 ### Not done, or not checked
 
-- Full GSM8K 200 / HumanEval 164 on the final setting (greedy, max-new 4096); only the first 60 of each were run with it.
+- A bf16 exam baseline; see below.
 - bf16 generation for the exam prompts (the reference has no KV cache; one layer at a time over 40 layers per token would
   take hours).
 - Long context beyond 12000 tokens; the attention kernel is simple and slow there.

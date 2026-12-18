@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engine logits against the Python reference, teacher-forced on one token sequence.
 
-  build/zaya_engine out/zaya_r8.eng --score eng.f32 < ids.txt          # [n][vocab] fp32
+  build/zaya_engine out/zaya8b_orbit.eng --score eng.f32 < ids.txt          # [n][vocab] fp32
   python ref/zaya_ref.py logits --ids ids.txt --quant A --out ref_a.npy    # fake-quant reference, same n
   python tests/zaya_parity.py eng.f32 ref_a.npy [ref_bf16.npy]
 
