@@ -195,13 +195,16 @@ def orbit_lut() -> list[int]:
     return [int(round(float(v) * 127 / float(c[-1]))) for v in c]
 
 
-def orbit_meta(name: str, k: int, abits: int, astep: str, wgrid: str) -> dict:
+def orbit_meta(name: str, k: int, abits: int, astep: str, wgrid: str, twice: bool = False) -> dict:
     """Rotation of a trunk linear's input: Pi_k of tools/orbit.py. mlp.2's permutation is folded into mlp.0's rows.
-    step: 0 = absmax per token; else the paper's fixed grid, sx = rms * step."""
+    step: 0 = absmax per token; else the paper's fixed grid, sx = rms * step. twice (not in the paper): a second RPBH round
+    (own permutation and signs, rpbh(k, 1)) after the first, so an outlier channel spreads over all k coordinates, not one block."""
     perm = "" if name.endswith("mlp.2") else f"orbit.perm.{k}"
     norm = astep == "norm" or (astep == "auto" and abits == 4)
     m = {"perm": perm, "sign": f"orbit.sign.{k}", "hlog": O.block_size(k).bit_length() - 1,
          "step": O.uniform_step(abits) if norm else 0.0}
+    if twice:
+        m |= {"perm2": f"orbit.perm2.{k}", "sign2": f"orbit.sign2.{k}"}
     if abits == 8:
         m["lut"] = orbit_lut() if wgrid == "lloyd" else [2 * u - 15 for u in range(16)]
     return m
@@ -220,9 +223,9 @@ def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict, svdq: "Svdq", orbit: 
         bits = linear_bits(name, recipe)
         assert n % 128 == 0 and k % GROUP == 0, (name, n, k)
         if orbit and re.fullmatch(TRUNK_RE, name):
-            ab = orbit["abits"][re.fullmatch(TRUNK_RE, name).group(2)]
-            linears[name] = {"bits": 4, "abits": ab, "N": n, "K": k, "group": 0,
-                             "orbit": orbit_meta(name, k, ab, orbit["astep"], orbit["wgrid"])}
+            op = re.fullmatch(TRUNK_RE, name).group(2)
+            linears[name] = {"bits": 4, "abits": orbit["abits"][op], "N": n, "K": k, "group": 0,
+                             "orbit": orbit_meta(name, k, orbit["abits"][op], orbit["astep"], orbit["wgrid"], op in orbit["twice"])}
             add(f"{name}.qweight", "u8", [n * k // 2])
             add(f"{name}.wc", "f32", [n, 2])
             return
@@ -261,6 +264,9 @@ def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict, svdq: "Svdq", orbit: 
             if k == d:
                 add(f"orbit.perm.{k}", "i32", [k])
             add(f"orbit.sign.{k}", "f32", [k])
+            if any(m.get("orbit", {}).get("perm2") == f"orbit.perm2.{k}" for m in linears.values()):
+                add(f"orbit.perm2.{k}", "i32", [k])
+                add(f"orbit.sign2.{k}", "f32", [k])
     for steps in STEPS_SETS:
         add(f"mod.s{steps}", "f16", [steps, L, 6, d])
         add(f"sched.s{steps}", "f64", [steps, 5])
@@ -368,11 +374,11 @@ def svdq_tensors(q, scale, zero, smooth, down, up) -> dict[str, torch.Tensor]:
     return out
 
 
-def orbit_quant(w: torch.Tensor, perm, sign, lut: list[int] | None = None):
+def orbit_quant(w: torch.Tensor, perm, sign, lut: list[int] | None = None, r2=None):
     """Rows of w [N, K] rotated (W Pi^T), one scale per row (src/gemm_orbit.cu). Returns u uint8 [N, K] 4-bit codes,
     wc f32 [N, 2], relerr.  lut None (int4 GEMM): midrise codes j = floor(w' / sw) in [-8, 8), u = j + 8, sw = rms * step,
     wc = {sw, 1/2 sum u - 15/4 K}.  lut (int8 GEMM): u = nearest codebook entry lut[u] * sw, sw = rms * c_max / 127 for the
-    Lloyd-Max codebook (= 1/2 rms * step for the uniform one), wc = {sw, 0}."""
+    Lloyd-Max codebook (= 1/2 rms * step for the uniform one), wc = {sw, 0}. r2: (perm, sign) of a second RPBH round."""
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     k = w.shape[1]
     if lut is not None:
@@ -382,6 +388,8 @@ def orbit_quant(w: torch.Tensor, perm, sign, lut: list[int] | None = None):
     us, wcs, err, ref = [], [], 0.0, 0.0
     for i in range(0, w.shape[0], 2048):
         wr = O.rotate(w[i:i + 2048].to(dev), perm, sign)
+        if r2 is not None:
+            wr = O.rotate(wr, *r2)
         rms = wr.norm(dim=1) / math.sqrt(k)
         if lut is None:
             sw = rms * O.uniform_step(4)
@@ -415,7 +423,7 @@ def convert_linear(w: Writer, st: SafeTensors, name: str, meta: dict, src: str, 
         if name.endswith("mlp.0"):  # mlp.2's input permutation, then the GLU pairing
             p9 = O.rpbh(wt.shape[0] // 2)[0]
             wt = pair_rows(torch.cat([wt[: wt.shape[0] // 2][p9], wt[wt.shape[0] // 2:][p9]]))
-        u, wc, err = orbit_quant(wt, perm, sign, meta["orbit"].get("lut"))
+        u, wc, err = orbit_quant(wt, perm, sign, meta["orbit"].get("lut"), O.rpbh(meta["K"], 1) if "perm2" in meta["orbit"] else None)
         w.put(f"{name}.qweight", pack_a4(u))
         w.put(f"{name}.wc", wc)
         return err
@@ -448,6 +456,7 @@ def main():
                     "one number or per linear, e.g. attn.qkv:4,attn.proj:8,mlp.0:4,mlp.2:8")
     ap.add_argument("--orbit-astep", default="auto", choices=["auto", "absmax", "norm"],
                     help="token scale: absmax, or the paper's fixed grid (rms * step); auto: the grid for int4, absmax for int8")
+    ap.add_argument("--orbit-twice", default="", help="linears with a second RPBH round, e.g. mlp.2 or attn.qkv,attn.proj,mlp.0,mlp.2")
     ap.add_argument("--orbit-wgrid", default="lloyd", choices=["lloyd", "uniform"], help="weight codebook of 8-bit-activation linears")
     ap.add_argument("--layers", type=int, default=None, help="debug: only convert this many blocks")
     args = ap.parse_args()
@@ -464,7 +473,9 @@ def main():
         ops = ("attn.qkv", "attn.proj", "mlp.0", "mlp.2")
         ab = dict.fromkeys(ops, int(args.orbit)) if args.orbit.isdigit() else {k: int(v) for k, v in (x.split(":") for x in args.orbit.split(","))}
         assert set(ab) == set(ops) and set(ab.values()) <= {4, 8}, args.orbit
-        orbit = {"abits": ab, "astep": args.orbit_astep, "wgrid": args.orbit_wgrid}
+        twice = set(filter(None, args.orbit_twice.split(",")))
+        assert twice <= set(ops), args.orbit_twice
+        orbit = {"abits": ab, "astep": args.orbit_astep, "wgrid": args.orbit_wgrid, "twice": twice}
     tensors, linears = plan_tensors(cfg, st, recipe, svdq, orbit)
     w = Writer(args.out, {"config": cfg, "linears": linears, "group": GROUP, "steps_sets": list(STEPS_SETS)}, tensors)
     L, d = cfg["depth"], cfg["d_model"]
@@ -501,6 +512,10 @@ def main():
             if k == d:
                 w.put(f"orbit.perm.{k}", perm.to(torch.int32))
             w.put(f"orbit.sign.{k}", sign.float())
+            if any(n == f"orbit.perm2.{k}" for n, *_ in tensors):
+                p2, s2 = O.rpbh(k, 1)
+                w.put(f"orbit.perm2.{k}", p2.to(torch.int32))
+                w.put(f"orbit.sign2.{k}", s2.float())
     w.close()
     print("wrote", args.out, os.path.getsize(args.out) / 1e9, "GB")
 

@@ -75,6 +75,7 @@ QLinear Weights::linear(const std::string& name) {
     q.wc = as<float2>(name + ".wc");
     if (!o["perm"].str.empty()) q.perm = as<int>(o["perm"].str);
     q.sign = as<float>(o["sign"].str);
+    if (o.has("perm2")) q.perm2 = as<int>(o["perm2"].str), q.sign2 = as<float>(o["sign2"].str);
     q.hlog = static_cast<int>(o["hlog"].i()), q.step = static_cast<float>(o["step"].num);
     return q;
   }

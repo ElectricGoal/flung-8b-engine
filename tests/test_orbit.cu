@@ -9,7 +9,8 @@ int main(int argc, char** argv) {
   int hd[4];
   float step;
   uint4 lut;
-  if (!f || fread(hd, 4, 4, f) != 4 || fread(&step, 4, 1, f) != 1 || fread(&lut, 16, 1, f) != 1) return 2;
+  int rounds;
+  if (!f || fread(hd, 4, 4, f) != 4 || fread(&step, 4, 1, f) != 1 || fread(&lut, 16, 1, f) != 1 || fread(&rounds, 4, 1, f) != 1) return 2;
   const int n = hd[0], k = hd[1], sp = argc > 2 ? atoi(argv[2]) : 1, splits = sp ? sp : 1;
   const bool glu = !sp;
   bool ok = true;
@@ -26,6 +27,7 @@ int main(int argc, char** argv) {
   L.abits = hd[2], L.orbit = true, L.hlog = hd[3], L.step = step, L.lut = lut;
   L.perm = static_cast<int*>(load(4ull * k));
   L.sign = static_cast<float*>(load(4ull * k));
+  if (rounds == 2) L.perm2 = static_cast<int*>(load(4ull * k)), L.sign2 = static_cast<float*>(load(4ull * k));
   L.w = static_cast<uint8_t*>(load(static_cast<size_t>(n) * k / 2));
   L.wc = static_cast<float2*>(load(8ull * n));
   const size_t nc = 128ull * n;
@@ -90,6 +92,6 @@ int main(int argc, char** argv) {
     err += (v - c[i]) * static_cast<double>(v - c[i]), ref += c[i] * static_cast<double>(c[i]);
   }
   const double rel = std::sqrt(err / ref);
-  printf("orbit a%d N=%d K=%d splits=%d rel=%.2e  %.3f ms\n", L.abits, n, k, sp, rel, ms / 200);
+  printf("orbit a%d N=%d K=%d rounds=%d splits=%d rel=%.2e  %.3f ms\n", L.abits, n, k, rounds, sp, rel, ms / 200);
   return rel < 2e-3 ? 0 : 1;
 }

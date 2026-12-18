@@ -36,6 +36,8 @@ struct QLinear {
   const float2* wc = nullptr;   // [N] {sw, cw}
   const int* perm = nullptr;    // [K] input permutation, nullptr: the producer already writes x in permuted order
   const float* sign = nullptr;  // [K] +-1
+  const int* perm2 = nullptr;   // [K] second RPBH round (not in the paper), nullptr: one round
+  const float* sign2 = nullptr;
   int hlog = 0;                 // Hadamard block = 2^hlog
   float step = 0.f;             // activation grid step in units of the token's rms; 0: absmax per token
 };

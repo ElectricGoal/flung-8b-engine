@@ -9,6 +9,7 @@
 // abits 8 (int8 x int8 mma): the 4-bit weight code indexes a 16-entry int8 codebook (the paper's Lloyd-Max levels for N(0, 1),
 //   scaled to int8; a byte permute per 4 codes), activations a in [-127, 127] with sx = absmax / 127:  y = sx sw sum_k a lut[u].
 // Token scales: step > 0 is the paper's fixed grid, sx = rms * step; step = 0 is absmax (sx = max |x'| / 7.5 for int4).
+#include <stdexcept>
 #include "common.h"
 #include "mma.cuh"
 #include "ops.h"
@@ -68,9 +69,12 @@ __device__ __forceinline__ float block_max(float v, float* red) {
   return t;
 }
 
+constexpr int R2 = 38;  // second-round gather: K <= 38 * 256 = 9728
+
 template <int AB, class Src>
 __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __restrict__ perm, const float* __restrict__ sign,
-                                                       int K, int hlog, float step, uint32_t* __restrict__ a, float2* __restrict__ X) {
+                                                       const int* __restrict__ perm2, const float* __restrict__ sign2, int K, int hlog,
+                                                       float step, uint32_t* __restrict__ a, float2* __restrict__ X) {
   extern __shared__ float s[];
   __shared__ float red[PT / 32];
   const int r = blockIdx.x;
@@ -79,15 +83,35 @@ __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __re
     const float v = src.load(r, perm ? perm[i] : i) * sign[i];
     s[i] = v, ss += v * v;
   }
-  for (int st = 1; st < (1 << hlog); st <<= 1) {  // unnormalized: values come out sqrt(h) too large
-    __syncthreads();
-    for (int j = threadIdx.x; j < K / 2; j += PT) {
-      const int lo = ((j & ~(st - 1)) << 1) | (j & (st - 1)), hi = lo + st;
-      const float x = s[lo], y = s[hi];
-      s[lo] = x + y, s[hi] = x - y;
+  auto fwht = [&] {  // unnormalized: values come out sqrt(h) too large
+    for (int st = 1; st < (1 << hlog); st <<= 1) {
+      __syncthreads();
+      for (int j = threadIdx.x; j < K / 2; j += PT) {
+        const int lo = ((j & ~(st - 1)) << 1) | (j & (st - 1)), hi = lo + st;
+        const float x = s[lo], y = s[hi];
+        s[lo] = x + y, s[hi] = x - y;
+      }
     }
+  };
+  fwht();
+  float hs = rsqrtf(static_cast<float>(1 << hlog));  // undoes the unnormalized transform(s)
+  if (perm2) {  // second round: gather through registers (K <= PT * R2), then the block transform again
+    float v[R2];
+    __syncthreads();  // the last stage of the first round
+#pragma unroll
+    for (int u = 0; u < R2; u++) {
+      const int i = threadIdx.x + u * PT;
+      if (i < K) v[u] = s[perm2[i]] * sign2[i];
+    }
+    __syncthreads();
+#pragma unroll
+    for (int u = 0; u < R2; u++) {
+      const int i = threadIdx.x + u * PT;
+      if (i < K) s[i] = v[u];
+    }
+    fwht();
+    hs *= hs;
   }
-  const float hs = rsqrtf(static_cast<float>(1 << hlog));  // the transform above is unnormalized
   float sx;
   if (step > 0.f) {
     sx = sqrtf(block_sum(ss, red) / K) * step;  // block_sum syncs: the last stage is visible
@@ -239,7 +263,8 @@ __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
 
 template <int AB, bool GLU, class Src>
 void run_ab(Src src, const QLinear& W, const OrbitScratch& b, void* C, int splits, cudaStream_t st) {
-  orbit_prep_kernel<AB><<<BLK, PT, W.K * sizeof(float), st>>>(src, W.perm, W.sign, W.K, W.hlog, W.step, b.a, b.x);
+  if (W.perm2 && W.K > R2 * PT) throw std::runtime_error("orbit: K too large for the second rotation round");
+  orbit_prep_kernel<AB><<<BLK, PT, W.K * sizeof(float), st>>>(src, W.perm, W.sign, W.perm2, W.sign2, W.K, W.hlog, W.step, b.a, b.x);
   CK(cudaGetLastError());
   const int per = (W.K / 128 + splits - 1) / splits * 2;  // groups per split, even
   orbit_gemm_kernel<AB, GLU><<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
