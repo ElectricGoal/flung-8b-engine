@@ -92,7 +92,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
     if (mlp0_[l].abits == 4 && !mlp0_[l].orbit) pair_glu(mlp0_[l]);
     for (auto* v : {&qkv_, &proj_, &mlp0_, &mlp2_}) {
       v->back().acc16 = acc16;
-      if (v->back().abits != qkv_[0].abits || v->back().orbit != qkv_[0].orbit)
+      if (v->back().orbit != qkv_[0].orbit || (!qkv_[0].orbit && v->back().abits != qkv_[0].abits))  // orbit: int4/int8 per linear
         throw std::runtime_error("W4A4 and OrbitQuant must each cover all trunk linears or none: " + b);
     }
     qn_.push_back(w_.as<float>(b + "q_norm"));
@@ -119,7 +119,7 @@ Engine::Engine(const std::string& path, int ctx, int steps, bool acc16, bool kv_
   rt_.buf("argmax", sizeof(int) * BLK);
   rt_.buf("logits", sizeof(float) * BLK * V_);
   rt_.buf("chunk_keys", sizeof(unsigned long long) * BLK * (V_ / VCHUNK));
-  if (qkv_[0].abits == 4) rt_.buf("ln_stats", sizeof(float2) * BLK);
+  if (qkv_[0].abits == 4 || qkv_[0].orbit) rt_.buf("ln_stats", sizeof(float2) * BLK);
   {  // RoPE table exactly as _rope(): angle in float64, cos/sin rounded to fp32
     std::vector<float2> rope(static_cast<size_t>(ROPE_MAX) * (HD / 2));
     for (int p = 0; p < ROPE_MAX; p++)
@@ -172,7 +172,7 @@ void Engine::trunk(bool head, bool eager) {
   if (!rt_.region_begin(head ? "denoise" : "clean", eager)) return;
   Tensor &h = rt_.get("h"), &kc = rt_.get("kv.k"), &vc = rt_.get("kv.v"), &rope = rt_.get("rope");
   const bool a4 = qkv_[0].abits == 4, ob = qkv_[0].orbit;
-  Tensor* stats = a4 ? &rt_.get("ln_stats") : nullptr;
+  Tensor* stats = a4 || ob ? &rt_.get("ln_stats") : nullptr;
   const int kv_mode = kv_fp8_ ? (kv_unscaled_ ? 2 : 1) : 0;
   const size_t hbytes = sizeof(float) * BLK * D;
   auto sp = [&](int splits) { return autotune_ ? 0 : splits; };
