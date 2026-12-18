@@ -51,6 +51,8 @@ __device__ __forceinline__ const float* src_row(const float* C, const float* sta
   return idx >= 0 ? C + static_cast<size_t>(idx) * QKV : state + (idx == -1 ? QKV : 0);
 }
 
+constexpr int RCH = 8;  // rows per block of the kernels that keep weights in registers and loop over rows (grid.y = row chunks)
+
 // CCA convolutions on q|k (1280 channels): depthwise kernel 2, then grouped (10 groups of 128) kernel 2, both causal over
 // the row's two previous tokens. A warp per output channel holds its 256 weights in registers and loops over the rows,
 // so the 1.3 MB of weights per layer are read once by all SMs (one block per row read them M times through one SM).
@@ -66,7 +68,7 @@ __global__ void __launch_bounds__(T) gconv_kernel(const float* C, const float* s
     db[k] = w.dw_b[g0 + i];
   }
   const float gb = w.g_b[o];
-  for (int r = 0; r < M; r++) {
+  for (int r = blockIdx.y * RCH; r < min(M, (blockIdx.y + 1) * RCH); r++) {
     const float *a = C + static_cast<size_t>(r) * QKV + g0, *b = src_row(C, state, m->prev1[r]) + g0, *c = src_row(C, state, m->prev2[r]) + g0;
     float s = 0.f;
 #pragma unroll
@@ -194,7 +196,7 @@ __global__ void __launch_bounds__(T) router_down_kernel(const half* x, int M, La
   float wr[ZD / 32];
 #pragma unroll
   for (int i = 0; i < ZD / 32; i++) wr[i] = w.rdown[static_cast<size_t>(j) * ZD + i * 32 + lane];
-  for (int r = 0; r < M; r++) {
+  for (int r = blockIdx.y * RCH; r < min(M, (blockIdx.y + 1) * RCH); r++) {
     const half* xr = x + static_cast<size_t>(r) * ZD;
     float s = 0.f;
 #pragma unroll
@@ -427,7 +429,7 @@ void rmsnorm_rows(const float* h, const int* map, int M, const float* w, float e
 }
 void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, const float2* rope, half* Q, half* Kc, half* Vc,
          int cap, float* xq, float* G, cudaStream_t st) {
-  gconv_kernel<<<QK / (T / 32), T, 0, st>>>(C, state, m, M, w, G);
+  gconv_kernel<<<dim3(QK / (T / 32), (M + RCH - 1) / RCH), T, 0, st>>>(C, state, m, M, w, G);
   cca_kernel<<<M, T, 0, st>>>(C, state, m, w, rope, Q, Kc, Vc, cap, xq, G);
   CK(cudaGetLastError());
 }
@@ -444,7 +446,7 @@ void residual_scale(float* h, const float* y, const float* rs4, int M, cudaStrea
   CK(cudaGetLastError());
 }
 void router(const half* x, int M, const LayerW& w, bool eda, float* rs, int* expert, float* prob, float eps, cudaStream_t st) {
-  router_down_kernel<<<RH / (T / 32), T, 0, st>>>(x, M, w, eda, rs);
+  router_down_kernel<<<dim3(RH / (T / 32), (M + RCH - 1) / RCH), T, 0, st>>>(x, M, w, eda, rs);
   CK(cudaGetLastError());
   router_kernel<<<M, RH, 0, st>>>(w, rs, expert, prob, eps);
   CK(cudaGetLastError());
