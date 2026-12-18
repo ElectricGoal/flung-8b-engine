@@ -12,4 +12,4 @@ for run in "$@"; do
   a=$(.venv/bin/python tests/compare_golden.py steps golden/$run $o/steps_forced.bin 2>&1 | grep -m1 "mean argmax" | awk '{print $4}' | tr -d ';')
   printf "%s %s %s\n" "$(basename $eng .eng)" $run $a; tot=$(python3 -c "print($tot + $a)"); n=$((n + 1))
 done
-printf "%s mean %.4f\n" "$(basename $eng .eng)" $(python3 -c "print($tot / $n)")
+python3 -c "print(\"$(basename $eng .eng) mean %.4f\" % ($tot / $n))"
