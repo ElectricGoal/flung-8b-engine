@@ -2,18 +2,23 @@
 
 Unless a section says NVIDIA L4, numbers were measured on the owner's laptop: NVIDIA RTX 4060, 8 GB VRAM (sm_89), 16 GB RAM, nvcc 13.5, driver 620.85.02.
 Settings: temperature 0.3, top-p 0.9, stable-stop 4; seed 1973 where no seeds are given.
-Defaults unless stated: fp16 KV, `--ctx 4096`, and fp16-accumulate GEMMs. The default weights are SVDQ since 2026-12-17; before that they
-were GPTQ v1, and sections that measured GPTQ say so.
+Defaults unless stated: fp16 KV, `--ctx 4096`, and fp16-accumulate GEMMs. The default weights are Orbit since 2026-12-18. Before that they
+were SVDQ (from 2026-12-17) and GPTQ v1; sections that measured another set say so.
 Speeds and task scores are for the current engine (2026-12-17). Those of earlier builds were removed; they are in the git history (46b5a20).
 The GPU was shared with the reference jobs, and runs were serialized with `flock /tmp/flung-gpu.lock`.
 
 ## Converter (step 1)
-- The engine file is 5.28 GB with SVDQ and 4.61 GB with GPTQ. The lossless parts check exact: schedule, modulation tables (to fp16), and embed (`tools/check_convert.py`).
+- The engine file is 4.46 GB with Orbit, 5.28 GB with SVDQ and 4.61 GB with GPTQ. The lossless parts check exact: schedule, modulation tables (to fp16), and embed (`tools/check_convert.py`).
 - Block 0 through the precomputed table matches the reference to rel 3e-4.
 - Peak RAM (RSS, `ru_maxrss`) of the GPTQ v1 conversion: 7445 MB, CPU only. It took 52 s with the model files already in the page cache. The rebuilt file matched the published one byte for byte (sha256 `3c33ad8b...492f`).
 - SVDQ conversion from the published `svdq/` weights: peak 7174 MB, 35 s. Against the published `flung8b_svdq.eng`, 894 tensors, all quantized weights
   included, are identical. The embedding and the modulation tables differ in the last fp16 digit of about 0.1% of their values, because the published
   file was converted on another machine. That is enough for a reply to take another path.
+- Orbit conversion (`--orbit 4 --orbit-twice mlp.2`) needs only the original model. CPU only: peak 7144 MB, 160 s while the GPU ran other jobs.
+  With a CUDA torch it takes 55 s. The published `flung8b_orbit.eng` was converted with a CUDA torch. A rebuild with CUDA has the same quantized
+  weights and differs in the last fp16 digit of about 0.05% of the modulation table entries. A CPU-only rebuild also differs in 771 of the
+  2.6 billion bytes of 4-bit codes and in the last digit of some row scales; `tools/check_convert.py` passes on it and its agreement with bf16
+  is 93.10% (published file: 93.00%).
 - RTN W4 weight relative error is 0.10-0.12.
 
 ## Kernel parity (same quantized weights, fp32 CPU reference)
@@ -27,10 +32,12 @@ Golden free run: 44 forwards per block.
 | W4 RTN | 97.8% (s64), 96.5% (s32) | 18-20 |
 | W4 GPTQ, fp16 activations (`--no-a8`) | 98.6% (s64), 97.6% (s32) | 39 |
 | W4A8 GPTQ v1, per-group | 98.54% (s64), 97.49% (s32) | 31 (s64) |
+| W4A4 SVDQ | 97.46% (s64), 95.20% (s32) | not run |
+| W4A4 Orbit (default) | 97.23% (s64), 95.31% (s32) | not run |
 | W8 trunk (control, needs `--ctx 256`) | 99.75% (s64) | 44, block ids 128/128 identical to golden |
 | W8 trunk + `--kv-fp8` | 99.54% | 44 |
 
-- Measured before the output head moved to int8. That changes argmax agreement by -0.02 points [-0.06, 0.03] (187 steps, 4 prompts).
+- The first four rows and the W8 rows were measured before the output head moved to int8. That changes argmax agreement by -0.02 points [-0.06, 0.03] (187 steps, 4 prompts).
 - W8 control per-layer cosine is ≥ 0.9997 at block 0 step 0 and ≥ 0.99996 on the clean pass.
 - W8 control at steps 32: 12 forwards/block vs the golden's 14, with 98.7% trajectory agreement.
 - fp16 accumulation does not change parity (97.83% either way, RTN).
@@ -38,29 +45,33 @@ Golden free run: 44 forwards per block.
 - The study puts teacher-forced agreement at 99.56% for the bf16 floor and 95.4-95.8% for W4 RTN/AWQ/GPTQ.
 
 ## Speed
-Graphed ms/forward, stop rule off, fp8 KV. RTX 4060: median of 21 alternating runs on a warm GPU. L4: median of 7.
+Graphed ms/forward, stop rule off, fp8 KV. RTX 4060: median of 21 alternating runs of all four on a warm GPU (2026-12-18). L4: median of 7.
+Orbit was not run on the L4.
 
 | | RTX 4060, gsm8k0 | L4, gsm8k0 | L4, humaneval0 |
 |---|---|---|---|
-| GPTQ v1 | 34.5 | 25.0 | 25.3 |
-| GPTQ v2 | 34.4 | 25.5 | 25.6 |
-| SVDQ (default) | 30.4 | 24.5 | 24.7 |
+| GPTQ v1 | 33.2 | 25.0 | 25.3 |
+| GPTQ v2 | 33.3 | 25.5 | 25.6 |
+| SVDQ | 28.3 | 24.5 | 24.7 |
+| Orbit (default) | 22.0 | not run | not run |
 
 Whole exams, reply tokens per second (prefill included). RTX 4060: seeds 1973-1975. L4: seeds 1976-1980.
 
 | | GPU | HumanEval | GSM8K | MBPP | SVAMP | ms/forward | peak VRAM |
 |---|---|---|---|---|---|---|---|
 | GPTQ v1 | RTX 4060 | 181 | 134 | 111 | 114 | 34.3-35.5 | 6981 MB |
-| SVDQ (default) | RTX 4060 | 189 | 145 | 99 | 125 | 30.1-30.9 | 7650 MB |
+| SVDQ | RTX 4060 | 189 | 145 | 99 | 125 | 30.1-30.9 | 7650 MB |
+| Orbit (default) | RTX 4060 | 232 | 167 | 156 | 142 | 23.4-24.1 | 6821 MB |
 | GPTQ v1 | L4 | 231 | 170 | 147 | 144 | 26.9-27.7 | 7040 MB |
 | GPTQ v2 | L4 | 233 | 176 | 146 | 143 | 26.7-27.6 | 7040 MB |
-| SVDQ (default) | L4 | 216 | 169 | 117 | 142 | 26.3-27.3 | 7709 MB |
+| SVDQ | L4 | 216 | 169 | 117 | 142 | 26.3-27.3 | 7709 MB |
 
 - tok/s also depends on how long the replies are and how many forwards they take: SVDQ writes shorter MBPP replies. On the L4 an average answer
   takes 0.77-0.79 s with all three.
 - Under the steady load of the exams the L4 reaches its 72 W limit and the laptop about 80 C; both then lower their clock. Single laptop runs vary by
   5-10%, so compare alternating runs only. The first runs on a cool laptop are faster: 28.9 ms for v1, 27.2 for SVDQ.
-- Blocks need 17-18 forwards on HumanEval and 21-22 on GSM8K, of at most 64.
+- Blocks need 17-19 forwards on HumanEval and 22-25 on GSM8K, of at most 64. Orbit needs the most (19 and 25, against 18 and 22 for SVDQ
+  and 17 and 22 for GPTQ v1): its words settle a little later. Its tok/s is still the highest, because each forward is shorter.
 
 Per-op ms per forward on the L4, from `FLUNG_PROFILE=1` (ungraphed):
 
@@ -77,7 +88,7 @@ Per-op ms per forward on the L4, from `FLUNG_PROFILE=1` (ungraphed):
 | sampler | 0.1 | 0.1 |
 | total | 26.0 | 25.9 |
 
-SVDQ's GEMM rows include the low-rank branch, quantizing, and most of the norm and SwiGLU work.
+SVDQ's GEMM rows include the low-rank branch, quantizing, and most of the norm and SwiGLU work. Orbit was not profiled per op.
 
 ## How the engine is made fast
 A block is only 128 tokens, so each weight is used few times per read and DRAM reads are a large part of a forward. Most of this is about touching
@@ -88,11 +99,13 @@ memory less.
 | Int8 activations on int8 tensor cores, one scale per token and group of 128 (`gemm_a8.cu`) | GPTQ | the trunk GEMMs take about half the time of fp16 activations: mlp0 20.3 -> 10.3 ms, qkv 10.5 -> 5.6, mlp2 9.6 -> 5.0, proj 4.0 -> 2.6 (RTX 4060, per forward) |
 | Int8 output head that also writes the best score of every 128 vocabulary entries (`head.cu`) | all | 2.6 ms, and the sampler needs no scan of its own |
 | Sampler opens only the vocabulary chunks that can hold a kept token (`sampler.cu`) | all | 0.1 ms, same output as a full scan on the same logits |
-| Weights, scales and int4 activations stored in tensor-core register order (`gemm_a4.cu`) | SVDQ | read straight into registers: no shared memory, no barriers |
+| Weights, scales and int4 activations stored in tensor-core register order (`gemm_a4.cu`) | SVDQ, Orbit | read straight into registers: no shared memory, no barriers |
 | `V x` summed while x is quantized, `U (V x)` added at the end of the GEMM | SVDQ | the low-rank branch needs no extra pass over the activations |
 | Zero points packed to 4 bits at load (lossless) and applied as extra ranks | SVDQ | 2.5 bytes read per weight group |
 | LN + modulation computed inside the quantize kernel | SVDQ | two kernels per layer less |
-| SwiGLU at the end of the mlp0 GEMM, gate and value columns paired at load | SVDQ | 2.5 MB written per layer, which fits in the L2 |
+| SwiGLU at the end of the mlp0 GEMM, gate and value columns paired at load | SVDQ, Orbit | 2.5 MB written per layer, which fits in the L2 |
+| One scale per weight row and per token; no group scales, zero points or low-rank branch (`gemm_orbit.cu`) | Orbit | the GEMM reads only 4-bit codes and does one multiply per output: 22.0 ms per forward against 28.3 for SVDQ |
+| Rotating, LN + modulation and quantizing in one kernel that writes int4 codes in register order | Orbit | one pass over the activations per linear; the rotation (gather, signs, Hadamard) runs in registers |
 | CUDA graphs | all | one launch per forward |
 | Stop when the block's argmax is unchanged for 4 steps | all | 17-22 forwards per block, not 64 |
 
@@ -105,27 +118,36 @@ not bring data into the L2 on this GPU), and a second kernel that loads weights 
 Engine files with a low-rank branch on int8-activation linears are not supported; none was published.
 
 ## Weight versions
-Three sets of 4-bit trunk weights for the same model. All three are on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine);
+Four sets of 4-bit trunk weights for the same model. All four are on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine);
 the [README](README.md#weight-versions) has the download and convert commands. The head and input projection are the same W8.
 
-| | GPTQ v1 | GPTQ v2 | SVDQ (default) |
-|---|---|---|---|
-| engine file on Hugging Face | `flung8b_gptq.eng` | `flung8b_gptq_v2.eng` | `flung8b_svdq.eng` |
-| weights only | `gptq/` | `gptq_v2/` | `svdq/` |
-| weights | 4-bit, groups of 128 | 4-bit, groups of 128 | 4-bit, groups of 64, plus a rank-128 fp16 branch |
-| activations | int8, groups of 128 | int8, groups of 128 | int4, groups of 64 |
-| calibration prompts | 6, written by hand: 2 chat, 2 code, 2 math | 256: 128 general, 64 math, 64 code | same 256 as v2 |
-| GSM8K questions among them | 2, from the training set | none | none |
-| rounding fitted to | the layer inputs in bf16 | the inputs after int8 rounding | the inputs after int4 rounding |
-| damping | 0.01 | 0.001 | 0.001 |
-| layer error on 16 held-out prompts, v1 = 1 | 1 | 0.72 | 1.00 |
+| | GPTQ v1 | GPTQ v2 | SVDQ | Orbit (default) |
+|---|---|---|---|---|
+| engine file on Hugging Face | `flung8b_gptq.eng` | `flung8b_gptq_v2.eng` | `flung8b_svdq.eng` | `flung8b_orbit.eng` |
+| weights only | `gptq/` | `gptq_v2/` | `svdq/` | not needed: made from the original model in about a minute |
+| weights | 4-bit, groups of 128 | 4-bit, groups of 128 | 4-bit, groups of 64, plus a rank-128 fp16 branch | 4-bit on one fixed grid, one scale per row, in a rotated basis |
+| activations | int8, groups of 128 | int8, groups of 128 | int4, groups of 64 | int4 on the same grid, one scale per token, rotated |
+| calibration prompts | 6, written by hand: 2 chat, 2 code, 2 math | 256: 128 general, 64 math, 64 code | same 256 as v2 | none |
+| GSM8K questions among them | 2, from the training set | none | none | none |
+| rounding fitted to | the layer inputs in bf16 | the inputs after int8 rounding | the inputs after int4 rounding | nothing: nearest level after the rotation |
+| damping | 0.01 | 0.001 | 0.001 | - |
+| layer error on 16 held-out prompts, v1 = 1 | 1 | 0.72 | 1.00 | not measured |
 
 **What differs between the two GPTQ versions:** only the calibration. The file format, size, speed and memory are the same.
 v2 uses more prompts, none from GSM8K, MBPP, HumanEval or SVAMP, and fits the rounding to the int8 inputs the engine really
 uses. That makes v2 the cleaner comparison, but its scores are not measurably better (below).
 
-**Why SVDQ is the default:** the least time per forward on the RTX 4060 (30.4 ms against 34.5), and no measurable difference over all 764 problems.
-The price is 0.7 GB more VRAM, so less context, and a HumanEval score 3.8 points under v1 that may or may not be chance (p = 0.07).
+**What Orbit is:** [OrbitQuant](https://arxiv.org/abs/2607.02461) adapted to integer tensor cores. Every trunk linear computes `(W Pi^T)(Pi x)`,
+where `Pi` is a fixed random rotation (permutation, signs, Hadamard transform per block of 512 or 128). After it, weight rows and inputs look
+Gaussian, so one fixed 4-bit grid fits all of them and nothing is calibrated. The design, the differences from the paper and how it was chosen
+are in [ORBITQUANT.md](ORBITQUANT.md).
+
+**Why Orbit is the default:** the least time per forward on the RTX 4060 (22.0 ms against 28.3 for SVDQ and 33.2 for GPTQ v1), the least
+VRAM (6821 MB at the default context, against 7643 and 6976), the smallest file, and the same score as GPTQ v1 over all 764 problems.
+It also recalls facts from further back in a long prompt than GPTQ v1 and SVDQ (see [Recall in long prompts](#recall-in-long-prompts)). Its weak points: the lowest
+step-by-step agreement with bf16 (93.0%), about 3 more forwards per block than GPTQ v1, and it was not run on the L4.
+
+**SVDQ** was the default before: 0.8 GB more VRAM than Orbit and a HumanEval score 3.8 points under v1 that may or may not be chance (p = 0.07).
 
 The 256 prompts are in `golden/quant/refit/calib_mixed_prompts.jsonl` (240 fitted, 16 held out). They are a fixed random pick from
 [Dolly 15k](https://huggingface.co/datasets/databricks/databricks-dolly-15k),
@@ -133,14 +155,15 @@ The 256 prompts are in `golden/quant/refit/calib_mixed_prompts.jsonl` (240 fitte
 [CodeAlpaca 20k](https://huggingface.co/datasets/sahil2801/CodeAlpaca-20k).
 
 ### Scores
-64 steps, 8 seeds (1973-1980), 6,112 answers per set. HumanEval has 164 problems, the others 200. Seeds 1973-1975 of v1 and SVDQ ran on the RTX 4060,
-everything else on an L4 (24 GB, sm_89, Google Colab, CUDA 13.0). The two GPUs give the same replies: 800 of 800 compared.
+64 steps, 8 seeds (1973-1980), 6,112 answers per set. HumanEval has 164 problems, the others 200. Seeds 1973-1975 of v1 and SVDQ and all seeds
+of Orbit ran on the RTX 4060, everything else on an L4 (24 GB, sm_89, Google Colab, CUDA 13.0). The two GPUs give the same replies: 800 of 800 compared.
 
 | | HumanEval | GSM8K | MBPP | SVAMP | all 764 problems |
 |---|---|---|---|---|---|
 | GPTQ v1 | 69.21 | 89.19 | 67.69 | 85.38 | 78.27 |
 | GPTQ v2 | 66.46 | 88.88 | 66.88 | 85.81 | 77.50 |
-| SVDQ (default) | 65.40 | 88.62 | 66.56 | 87.75 | 77.63 |
+| SVDQ | 65.40 | 88.62 | 66.56 | 87.75 | 77.63 |
+| Orbit (default) | 68.52 | 88.00 | 67.81 | 87.00 | 78.27 |
 
 Paired per problem, minus v1, in points with 95% CI and sign test p:
 
@@ -148,6 +171,7 @@ Paired per problem, minus v1, in points with 95% CI and sign test p:
 |---|---|---|---|---|---|
 | GPTQ v2 | -2.74 [-5.95, 0.30] p=0.28 | -0.31 [-2.25, 1.44] p=0.47 | -0.81 [-3.94, 2.31] p=0.20 | +0.44 [-1.38, 2.44] p=0.85 | -0.77 [-2.01, 0.49] p=0.42 |
 | SVDQ | -3.81 [-7.77, 0.23] p=0.07 | -0.56 [-2.94, 1.69] p=1.0 | -1.12 [-4.50, 2.38] p=0.50 | +2.38 [-0.06, 5.06] p=0.50 | -0.64 [-2.18, 0.90] p=0.35 |
+| Orbit | -0.69 [-4.50, 3.12] p=0.64 | -1.19 [-3.56, 1.06] p=1.0 | +0.12 [-2.88, 3.25] p=0.59 | +1.62 [-0.50, 3.94] p=0.56 | +0.00 [-1.39, 1.47] p=0.81 |
 
 Per seed, 1973 to 1980:
 
@@ -156,10 +180,14 @@ Per seed, 1973 to 1980:
 | GPTQ v1 | 67.7 67.7 71.3 69.5 71.3 69.5 69.5 67.1 | 87.5 89.5 90.5 89.0 90.5 88.5 88.0 90.0 | 67.0 67.5 68.5 67.0 68.5 68.0 67.0 68.0 | 85.5 84.5 84.5 85.5 87.0 85.5 85.5 85.0 |
 | GPTQ v2 | 63.4 66.5 70.1 64.6 68.3 64.6 66.5 67.7 | 88.5 89.5 88.0 90.5 88.5 89.0 90.0 87.0 | 67.5 68.0 63.0 67.0 67.0 68.0 66.0 68.5 | 86.0 85.5 85.0 86.5 87.0 85.0 86.5 85.0 |
 | SVDQ | 64.6 68.3 63.4 67.1 66.5 64.6 65.9 62.8 | 88.5 90.0 86.0 88.5 88.5 89.5 89.0 89.0 | 65.0 66.5 66.0 66.5 66.5 66.0 69.0 67.0 | 89.5 87.5 87.0 87.0 88.0 88.0 87.0 88.0 |
+| Orbit | 67.1 68.9 68.3 70.7 68.3 69.5 67.7 67.7 | 87.5 88.5 88.0 89.0 89.0 87.5 85.5 89.0 | 66.0 67.5 68.0 67.5 67.0 68.0 68.0 70.5 | 87.0 86.5 86.5 86.5 88.0 88.0 87.0 86.5 |
 
 - No version is measurably better or worse than v1: every range includes 0.
-- A lower layer error did not give higher scores.
-- SVDQ against bf16 step by step, on the reference's own inputs (8 golden runs of 4 prompts, 187 steps): 93.4% argmax agreement, against 95.3% for GPTQ v1. On natalia_s64 alone: 97.46% against 98.58%.
+- Orbit minus SVDQ: HumanEval +3.12 [-0.15, 6.55] p=0.16, all 764 problems +0.64 [-0.77, 2.03] p=0.15.
+- A lower layer error did not give higher scores, and neither did a higher step-by-step agreement with bf16.
+- Against bf16 step by step, on the reference's own inputs (8 golden runs of 4 prompts, 187 steps, `tests/forced_all.sh`): Orbit picks the same
+  token 93.0% of the time, SVDQ 93.4%, GPTQ v1 95.3%. On natalia_s64 alone: 97.23%, 97.46% and 98.58%.
+- 5 of Orbit's 1,600 GSM8K replies ran into the 1024-token limit (GPTQ v1: 1, SVDQ: 0). They count as wrong unless the answer was already written.
 - SVDQ needs about 0.7 GB more than v1, so on an 8 GB card use `--kv-fp8` or a smaller `--ctx` if other programs need VRAM (see [Context and VRAM](#context-and-vram)).
 
 ### Other calibration data I tried
@@ -176,10 +204,12 @@ style. That is why it was replaced.
 
 ### Files and how to repeat it
 - Replies, `eval/results/engine_<tag>_<task>_s64.jsonl`, seeds 1973-1975 then 1976-1980: v1 `fast_gptq`, `l4_head_new`; v2 `l4_fast_gptq_v2`,
-  `l4_5s_gptq_v2_new`; SVDQ `fast_svdq`, `l4_5s_svdq_new`. The calibration rows above: `l4_gptq_bench`, `l4_gptq_general`, `l4_svdq_bench`.
+  `l4_5s_gptq_v2_new`; SVDQ `fast_svdq`, `l4_5s_svdq_new`; Orbit `orbit` (all 8 seeds). The calibration rows above: `l4_gptq_bench`, `l4_gptq_general`, `l4_svdq_bench`.
 - Table: `python eval/compare.py --task mbpp l4_head_new l4_5s_gptq_v2_new l4_5s_svdq_new`.
 - Layer errors: `golden/quant/refit/layer_error_<version>.jsonl`.
-- Make the weights (a GPU with about 20 GB of VRAM and about 110 GB of disk):
+- Make the Orbit file (no calibration, any machine that can run the converter):
+  `python tools/convert.py models/flung-8b out/flung8b.eng --orbit 4 --orbit-twice mlp.2`
+- Make the GPTQ v2 and SVDQ weights (a GPU with about 20 GB of VRAM and about 110 GB of disk):
 
 ```sh
 python ref/svdq_run.py collect  --model models/flung-8b --data out/calib --source mixed --prompts 256 --rows-per-pass 5
@@ -197,10 +227,12 @@ unmodified code on an NVIDIA L4 (`eval/bf16_humaneval.py`).
 | | seed 1973 | seed 1974 | seed 1975 | mean |
 |---|---|---|---|---|
 | original bf16 | 68.90 | 69.51 | 68.29 | 68.90 |
-| engine, SVDQ (default) | 64.63 | 68.29 | 63.41 | 65.44 |
+| engine, Orbit (default) | 67.07 | 68.90 | 68.29 | 68.09 |
+| engine, SVDQ | 64.63 | 68.29 | 63.41 | 65.44 |
 | engine, GPTQ v1 | 67.68 | 67.68 | 71.34 | 68.90 |
 
-- SVDQ minus bf16: -3.46 pt, 95% CI [-7.93, 0.81], sign test p = 0.11. The range includes 0, so a loss is not proven, but it is not ruled out either.
+- Orbit minus bf16: -0.81 pt, 95% CI [-4.67, 3.25], sign test p = 0.33 (10 problems better, 16 worse), so no measurable loss.
+- SVDQ minus bf16: -3.46 pt [-7.93, 0.81], p = 0.11. The range includes 0, so a loss is not proven, but it is not ruled out either.
 - GPTQ v1 minus bf16: 0.0 pt [-3.66, 3.46], p = 1.0 (14 problems better, 14 worse), so no measurable loss. GPTQ v2: -2.24 [-6.10, 1.63], p = 0.28.
 - GPTQ v1 over 492 samples: both right 316, only the engine right 23, only bf16 right 23, both wrong 130.
 - The original model writes garbled code too (for example `range(1 1)`).
@@ -209,7 +241,7 @@ unmodified code on an NVIDIA L4 (`eval/bf16_humaneval.py`).
   (`ref/stream_model.py`) on a rented RTX 5060 Ti. The two runs differ by 2.24 pt [-0.41, 5.08], p = 0.50, which is
   within noise: expect a 3-seed mean to move by about 2 pt.
 - Replies: `eval/results/ref_bf16_l4_humaneval_s64.jsonl` (this run), `eval/results/ref_bf16_humaneval_s64.jsonl` (the
-  earlier one), `eval/results/engine_fast_gptq_humaneval_s64.jsonl`.
+  earlier one), `eval/results/engine_fast_gptq_humaneval_s64.jsonl`, `eval/results/engine_orbit_humaneval_s64.jsonl`.
 
 ## W4A8, per-group activations
 All four trunk linears of GPTQ run int8 activations on int8 tensor cores (`mma.m16n8k32.s8.u8`), one scale per token and group
@@ -240,67 +272,79 @@ of 128 (`FLUNG_A8_MASK`, default 15). One scale per token is not enough: the Swi
   | all steps | 187 | 95.28% | 95.35% |
 
   Int8 activations cost 0.07 pt over all steps. Most of the remaining gap to bf16 comes from the W4 weights.
-- When more than 2048 tokens fall in the histogram bin at the top-p cutoff, the sampler keeps that whole bin. In the 18,336 benchmark replies above
+- When more than 2048 tokens fall in the histogram bin at the top-p cutoff, the sampler keeps that whole bin. In the 24,448 benchmark replies above
   the overflow fallback was never used.
 
 ## Context and VRAM
 Peak VRAM in MB on the RTX 4060 for one gsm8k0 reply. It is device-wide (`cudaMemGetInfo`), with almost nothing else on the GPU (38 MB).
 
-| weights | KV | ctx 2048 | ctx 4096 | ctx 4608 | ctx 5120 | ctx 6144 | ctx 8192 | ctx 9216 |
-|---|---|---|---|---|---|---|---|---|
-| SVDQ (default) | fp16 | 6645 | 7643 | 7895 | 8142 | - | - | - |
-| SVDQ (default) | fp8 (`--kv-fp8`) | - | 6599 | - | - | 7106 | 7614 | 7866 |
-| GPTQ v1 | fp16 | 5978 | 6976 | 7228 | 7475 | - | - | - |
-| GPTQ v1 | fp8 (`--kv-fp8`) | - | 5932 | - | - | 6440 | 6947 | 7199 |
+| weights | KV | ctx 2048 | ctx 4096 | ctx 4608 | ctx 5120 | ctx 6144 | ctx 8192 | ctx 9216 | ctx 10240 |
+|---|---|---|---|---|---|---|---|---|---|
+| Orbit (default) | fp16 | 5823 | 6821 | 7073 | 7320 | - | - | - | - |
+| Orbit (default) | fp8 (`--kv-fp8`) | - | 5777 | - | - | 6284 | 6792 | 7043 | 7299 |
+| SVDQ | fp16 | 6645 | 7643 | 7895 | 8142 | - | - | - | - |
+| SVDQ | fp8 (`--kv-fp8`) | - | 6599 | - | - | 7106 | 7614 | 7866 | - |
+| GPTQ v1 | fp16 | 5978 | 6976 | 7228 | 7475 | - | - | - | - |
+| GPTQ v1 | fp8 (`--kv-fp8`) | - | 5932 | - | - | 6440 | 6947 | 7199 | - |
 
 - KV costs ~0.49 MB per token with fp16 and ~0.24 MB per token with fp8.
-- Largest context under the 7.3 GB budget, interpolated rather than measured: SVDQ ~3.4k with fp16 KV and ~6.9k with fp8 KV, GPTQ ~4.7k and ~9.6k.
-- With SVDQ the default `--ctx 4096` is over that budget. It runs on the laptop, whose desktop barely uses the NVIDIA GPU. If other programs do, use `--kv-fp8`.
-- `tests/long_context.sh 150`: a code word placed in 3791 prompt tokens is recalled correctly at `--ctx 4608` by SVDQ with `--kv-fp8`
-  (peak 6729 MB), and by GPTQ v1 with fp16 KV, with `--no-a8` and with `--kv-fp8` (peak 6062 MB).
+- Largest context under the 7.3 GB budget, interpolated rather than measured: Orbit ~5.1k with fp16 KV and ~10.2k with fp8 KV, GPTQ ~4.7k and
+  ~9.6k, SVDQ ~3.4k and ~6.9k.
+- With Orbit the default `--ctx 4096` takes 6.8 GB, under that budget. With SVDQ it is over it (7.6 GB): that runs on the laptop, whose desktop
+  barely uses the NVIDIA GPU, and needs `--kv-fp8` if other programs do.
+- `tests/long_context.sh 150`: a code word placed in 3791 prompt tokens is recalled correctly at `--ctx 4608` by Orbit with fp16 KV
+  (peak 7073 MB) and with `--kv-fp8` (peak 5907 MB), by SVDQ with `--kv-fp8` (peak 6729 MB), and by GPTQ v1 with fp16 KV, with `--no-a8`
+  and with `--kv-fp8` (peak 6062 MB).
 
 ### Recall in long prompts
 RTX 4060, 64 steps, seed 1973, `--kv-fp8`. `eval/recall.py` hides a passphrase (like "MEADOW-95") in unrelated filler
 (GSM8K test questions that the exams don't use) at 10% (start), 50% (middle) or 90% (end) of the prompt, then asks for it.
 "Multi" hides four similar passphrases and asks for one. Each cell has 20 prompts, each with its own passphrase and
-filler order, and every weight set gets the same prompts. The numbers are exact answers out of 20, as bf16 / GPTQ v1 / SVDQ.
+filler order, and every weight set gets the same prompts. The numbers are exact answers out of 20, as bf16 / GPTQ v1 / SVDQ / Orbit.
 bf16 is the official code (`eval/bf16_recall.py`), which is slow on an 8 GB card, so I ran it on four cells only ("-" = not run).
 
-| Prompt | Start (10%) | Middle (50%) | End (90%) | Multi | Peak VRAM, GPTQ v1 / SVDQ |
+| Prompt | Start (10%) | Middle (50%) | End (90%) | Multi | Peak VRAM, GPTQ v1 / SVDQ / Orbit |
 |---|---|---|---|---|---|
-| ~2k | - / 19 / 20 | - / 20 / 20 | - / 20 / 19 | - / 18 / 20 | 5492 / 6158 MB |
-| ~3k | 16 / 17 / 16 | - / 20 / 18 | - / 18 / 19 | - / 15 / 16 | 5726 / 6393 MB |
-| ~4k | 9 / 2 / 1 | - / 18 / 19 | - / 18 / 18 | 18 / 18 / 11 | 5966 / 6632 MB |
-| ~5k | - / 0 / 0 | - / 18 / 17 | - / 20 / 20 | - / 11 / 8 | 6217 / 6884 MB |
-| ~6k | - / 0 / 0 | 16 / 7 / 7 | - / 20 / 20 | - / 5 / 6 | 6456 / 7123 MB |
-| ~8k | - / 0 / 0 | - / 0 / 0 | - / 20 / 20 | - / 3 / 2 | 6947 / 7614 MB |
+| ~2k | - / 19 / 20 / 20 | - / 20 / 20 / 20 | - / 20 / 19 / 20 | - / 18 / 20 / 19 | 5492 / 6158 / 5336 MB |
+| ~3k | 16 / 17 / 16 / 17 | - / 20 / 18 / 20 | - / 18 / 19 / 19 | - / 15 / 16 / 19 | 5726 / 6393 / 5571 MB |
+| ~4k | 9 / 2 / 1 / 13 | - / 18 / 19 / 20 | - / 18 / 18 / 18 | 18 / 18 / 11 / 16 | 5966 / 6632 / 5810 MB |
+| ~5k | - / 0 / 0 / 0 | - / 18 / 17 / 20 | - / 20 / 20 / 20 | - / 11 / 8 / 8 | 6217 / 6884 / 6062 MB |
+| ~6k | - / 0 / 0 / 0 | 16 / 7 / 7 / 18 | - / 20 / 20 / 19 | - / 5 / 6 / 8 | 6456 / 7123 / 6301 MB |
+| ~8k | - / 0 / 0 / 0 | - / 0 / 0 / 8 | - / 20 / 20 / 20 | - / 3 / 2 / 6 | 6947 / 7614 / 6792 MB |
 
-- What counts is how far the fact is before the question, not how long the prompt is. Up to ~2.5k tokens back, both
-  weight sets find it in 16 or more of 20. At ~2.9k back (6k middle) they find 7, and from ~3.5k back (4k start,
-  8k middle) 0 to 2. A fact near the end is always found, also in an 8k prompt.
-- The original model reaches further. At 4k start it finds 9, against 2 and 1 (paired sign test: p = 0.016 and 0.008).
-  At 6k middle it finds 16, against 7 and 7 (p = 0.004 each). At 3k start all three are level. So the loss is partly
-  a limit of the model, which also misses more than half at ~3.5k back, and partly comes from the compression.
-- The compression loss most likely comes from the 4-bit weights. At 4k start, GPTQ v1 scores about the same with fp16 KV (1),
+- What counts is how far the fact is before the question, not how long the prompt is. Up to ~2.5k tokens back, all three
+  weight sets find it in 16 or more of 20. A fact near the end is always found, also in an 8k prompt.
+- Further back, Orbit (the default) keeps finding it where GPTQ v1 and SVDQ do not. At ~2.9k back (6k middle) it finds 18,
+  the other two 7 each (paired sign test: p = 0.003 each). At ~3.5k back (4k start) it finds 13, against 2 and 1
+  (p = 0.001 and 0.0005). At ~3.9k back (8k middle) it finds 8, against 0 and 0 (p = 0.008 each). From ~4.4k back
+  (5k start) no weight set finds it.
+- On the four cells where the original model ran, Orbit is level with it: 17 / 13 / 18 / 16 against 16 / 9 / 16 / 18
+  (3k start, 4k start, 6k middle, 4k multi); no difference is significant (p = 0.22 or more). So with Orbit the limit
+  looks like the model's own, which also misses about half at ~3.5k back.
+- GPTQ v1 and SVDQ are below the original model. At 4k start it finds 9, against 2 and 1 (p = 0.016 and 0.008).
+  At 6k middle it finds 16, against 7 and 7 (p = 0.004 each). At 3k start all are level.
+- That loss does not come from the cache or the activations. At 4k start, GPTQ v1 scores about the same with fp16 KV (1),
   with fp16 activations (`--no-a8`, 2), as GPTQ v2 (1) and on three older builds of the engine (2 to 3). The official
   code with the GPTQ v1 trunk weights swapped in finds 0 of 11 prompts where bf16 finds 6. With fp16 KV, the whole 4k
-  row stays about the same: GPTQ v1 1 / 18 / 17 / 17, SVDQ 1 / 20 / 18 / 10.
-- SVDQ and GPTQ v1 differ in one cell: with four similar passphrases at 4k, SVDQ finds 11 and GPTQ v1 18 (p = 0.039).
-  SVDQ more often returns one of the other three.
+  row stays about the same: GPTQ v1 1 / 18 / 17 / 17, SVDQ 1 / 20 / 18 / 10. So it comes from how those two round the
+  weights. Orbit also has 4-bit weights, and 4-bit activations, and does not show it. I have not found out why.
+- With four similar passphrases, Orbit is level with the others: no difference in the Multi column is significant
+  (smallest p = 0.06, against SVDQ at 4k). SVDQ finds 11 there and GPTQ v1 18 (p = 0.039); SVDQ more often returns
+  one of the other three.
 - GSM8K, first 100 problems, with unrelated filler before the question (`--gsm8k 100`):
 
-  | Filler | GPTQ v1 | SVDQ |
-  |---|---|---|
-  | none | 88 | 88 |
-  | ~4k tokens | 88 | 86 |
-  | ~8k tokens | 83 | 79 |
+  | Filler | GPTQ v1 | SVDQ | Orbit |
+  |---|---|---|---|
+  | none | 88 | 88 | 85 |
+  | ~4k tokens | 88 | 86 | 86 |
+  | ~8k tokens | 83 | 79 | 82 |
 
   SVDQ's drop at 8k is real (9 lost, 0 gained, p = 0.004). GPTQ v1's drop (6 lost, 1 gained, p = 0.125) and the gap
-  between the two at 8k (p = 0.29) could be chance. bf16 was not run on this test.
-- In practice: keep what the model must use within the last ~2.5k tokens. Long unrelated text in front costs
-  little up to ~4k tokens and a few points at ~8k.
-- Not measured: bf16 on the other cells, the SVDQ weights in the official code, and whether fitting the 4-bit weights
-  on long prompts would recover the loss.
+  between the two at 8k (p = 0.29) could be chance. Orbit's drop at 8k (5 lost, 2 gained, p = 0.45) and its gaps to the other two (p = 0.25 or more) could be chance too. bf16 was not run on this test.
+- In practice: with the default weights, keep what the model must use within the last ~3k tokens (~2.5k with GPTQ v1
+  or SVDQ). Long unrelated text in front costs little up to ~4k tokens and a few points at ~8k.
+- Not measured: bf16 on the other cells, the SVDQ or Orbit weights in the official code, another rotation seed for
+  Orbit, and whether fitting the GPTQ or SVDQ weights on long prompts would recover their loss.
 - Training lengths from the paper (arXiv 2612.06003, Sec 5.1 and Table 3): sequences of up to 2,048 tokens in
   pre-training, up to 5,120 in mid-training, and 16,384 positions in the final fine-tuning, where positions count
   the clean and the noisy copy.

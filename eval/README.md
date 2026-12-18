@@ -44,20 +44,22 @@ Response:
 forwards / reply blocks (not counting clean passes), as `generation_flung.generate`. `seconds` optional.
 Peak VRAM is measured by the harness from `nvidia-smi` for the engine's PID.
 
-## Engine results (GPTQ v1, GPTQ v2 and SVDQ)
+## Engine results (GPTQ v1, GPTQ v2, SVDQ and Orbit)
 Four tasks, 64 steps, 8 seeds (1973-1980). Scores, paired comparisons and speed are in [RESULTS.md](../RESULTS.md#weight-versions).
 
 | weights | tag, seeds 1973-1975 | tag, seeds 1976-1980 | HumanEval | GSM8K | MBPP | SVAMP |
 |---|---|---|---|---|---|---|
 | GPTQ v1 | `fast_gptq` (RTX 4060) | `l4_head_new` (L4) | 69.21 | 89.19 | 67.69 | 85.38 |
 | GPTQ v2 | `l4_fast_gptq_v2` (L4) | `l4_5s_gptq_v2_new` (L4) | 66.46 | 88.88 | 66.88 | 85.81 |
-| SVDQ (default) | `fast_svdq` (RTX 4060) | `l4_5s_svdq_new` (L4) | 65.40 | 88.62 | 66.56 | 87.75 |
+| SVDQ | `fast_svdq` (RTX 4060) | `l4_5s_svdq_new` (L4) | 65.40 | 88.62 | 66.56 | 87.75 |
+| Orbit (default) | `orbit` (RTX 4060) | `orbit` (RTX 4060) | 68.52 | 88.00 | 67.81 | 87.00 |
 | original bf16 (official code, L4, 3 seeds) | `ref_bf16_l4` | | 68.90 | not run | not run | not run |
 | lab bar 64+ES | | | 70.7 | 87.9 | | |
 
 Reproduce: `python eval/engine_eval.py --bin build/flung_engine --engine out/flung8b_gptq_v2.eng --tag my_v2 --task mbpp --steps 64` (add `--he-all` for HumanEval), then
 `python eval/compare.py --task mbpp l4_head_new l4_5s_gptq_v2_new l4_5s_svdq_new`.
 
+Tags `v_*`, `orbit_mix_f`, `orbit_m8w_f` and `orbit_b_*` are the OrbitQuant candidates and their baselines ([ORBITQUANT.md](../ORBITQUANT.md)).
 The other files in `results/` are replies of earlier builds and settings. Their tables are in the git history (46b5a20).
 
 ## HumanEval gap to the lab bar (2026-12-09)
@@ -113,14 +115,14 @@ is within seed noise (one of our seeds, 70.73, is above the bar), and the W8 gap
 exact prompt and extraction (not published).
 
 **Our own bf16 reference (2026-12-16)**: the original model with its official code, HE-164 × 3 seeds on an L4, gives 68.90 with the
-current extraction. The engine (GPTQ v1) gives 68.90 on the same seeds (0.0 [−3.66, 3.46] p=1.0) and 69.21 over 8 seeds.
+current extraction. The engine (GPTQ v1) gives 68.90 on the same seeds (0.0 [−3.66, 3.46] p=1.0) and 69.21 over 8 seeds; with Orbit, the default, 68.09 (−0.81 [−4.67, 3.25] p=0.33) and 68.52.
 bf16 is 1.8 pt under the bar in this harness, so the gap is not quantization. An earlier bf16 run scored 66.67, which is within noise of this one.
 Details: [RESULTS.md](../RESULTS.md#humaneval-engine-vs-the-original-bf16-model); replies: `results/ref_bf16_l4_humaneval_s64.jsonl`; script: `bf16_humaneval.py`.
 
 ## Recall in long prompts (2026-12-18)
 
-`python eval/recall.py --engine out/flung8b.eng --tag svdq --kv-fp8` hides a passphrase in 2k to 8k tokens of filler, 20 prompts per cell;
+`python eval/recall.py --engine out/flung8b.eng --tag orbit --kv-fp8` hides a passphrase in 2k to 8k tokens of filler, 20 prompts per cell;
 `--gsm8k 100` puts the filler in front of GSM8K problems; `--summarize` prints every `results/recall_*.jsonl`.
-`bf16_recall.py` runs the same prompts on the original model. Tags: `bf16`, `gptq`, `svdq` (fp8 KV), `*_fp16` (fp16 KV), `*_gsm8k`,
+`bf16_recall.py` runs the same prompts on the original model. Tags: `bf16`, `gptq`, `svdq`, `orbit` (fp8 KV), `*_fp16` (fp16 KV), `*_gsm8k`,
 `bf16_w4` (official code with GPTQ v1 weights), `d_*` (GPTQ v1 at 4k start: older builds, `--no-a8`, fp16 KV, GPTQ v2).
 Table: [RESULTS.md](../RESULTS.md#recall-in-long-prompts).
