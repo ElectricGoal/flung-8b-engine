@@ -1,23 +1,25 @@
 # OrbitQuant on the FLUNG 8B engine
 
-Branch `exp/orbitquant`. Tested 2026-12-18 on an RTX 4060 Laptop GPU (8 GB), 64 steps.
+The default weight set since 2026-12-18. Tested on an RTX 4060 Laptop GPU (8 GB), 64 steps.
+This note has the design and how the variant was chosen. The final numbers (8 seeds, four exams, VRAM per context, the full recall table)
+are in [RESULTS.md](RESULTS.md#weight-versions).
 Paper: OrbitQuant, [arXiv 2607.02461](https://arxiv.org/abs/2607.02461).
 
 ## Result
 
-A new weight set, `out/flung8b_orbit.eng`, made without any calibration data. Against SVDQ, the current default:
+A weight set, `flung8b_orbit.eng`, made without any calibration data. Against SVDQ, the default before it:
 
-- **Speed:** 22% less time per forward, and 17% (GSM8K) to 19% (HumanEval) more tok/s over whole exams.
+- **Speed:** 22% less time per forward (22.0 ms against 28.3), and 15% (GSM8K) to 23% (HumanEval) more tok/s over whole exams.
 - **Memory:** 822 MB less VRAM at the default context (6821 MB against 7643 MB); the file is 4.46 GB against 5.28 GB.
-- **Exam scores:** not lower. GSM8K is equal, HumanEval is 2.7 points higher (95% CI +0.4 to +4.9, 5 seeds).
-- **Recall in long prompts:** at the level of the original bf16 model on the cells where both were run.
+- **Exam scores:** not lower. Over 8 seeds and four exams it scores 78.27% of 764 problems, against 77.63% (+0.64, 95% CI -0.77 to +2.03).
+- **Recall in long prompts:** at the level of the original bf16 model on the cells where both were run, and further back than SVDQ and GPTQ v1.
 
-Against GPTQ v1 it takes 32% less time per forward and 155 MB less VRAM. Its exam scores are about 1 point lower,
-which is inside noise.
+Against GPTQ v1 it takes 34% less time per forward and 155 MB less VRAM, and has the same score over the 764 problems
+(+0.00, 95% CI -1.39 to +1.47).
 
-## Numbers
+## Numbers used for the choice
 
-All rows were measured by me after the three agents finished, with binaries rebuilt from the committed code
+5 seeds and two exams, before the 8-seed runs. All rows were measured by me after the three agents finished, with binaries rebuilt from the committed code
 (`eval/orbit/verify.sh`, `verify2.sh`, logs next to them). Exams: GSM8K first 200 and HumanEval 164, seeds 1973 to 1977.
 
 | | SVDQ | GPTQ v1 | **Orbit** |
@@ -89,9 +91,10 @@ python tools/flung "What is 17 * 23?" --engine out/flung8b_orbit.eng
 Checks: `python tools/orbit.py` (rotation and grids), `python tests/make_orbit_case.py out/t/o.bin 3584 9600 4 1 2
 && build/test_orbit out/t/o.bin 2` (kernel against a Python reference), `tests/forced_all.sh out/flung8b_orbit.eng`.
 
-A reconverted file has the same quantized weights as the measured one. As with the other weight sets, about 0.05%
-of the modulation table entries differ in the last fp16 digit, so the checksum differs (agreement 92.9% against 93.0%).
-The measured file has sha256 `5cac9786...bf006c`.
+The measured file was converted with a CUDA torch and has sha256 `5cac9786...bf006c`. A file reconverted with CUDA has the same
+quantized weights; as with the other weight sets, about 0.05% of the modulation table entries differ in the last fp16 digit, so the
+checksum differs (agreement 92.9% against 93.0%). A CPU-only conversion (160 s, peak 7.1 GB of RAM) also differs in 771 of the
+2.6 billion bytes of 4-bit codes and in the last digit of some row scales (agreement 93.10%).
 
 ## How it was chosen
 
@@ -116,9 +119,7 @@ Three agents worked independently, each in its own sandboxed folder, sharing one
 
 ## Not done
 
-- MBPP, SVAMP, the 8-seed runs used in RESULTS.md, and the NVIDIA L4.
-- Recall on the other 18 cells, and bf16 on the cells marked "-".
+- The NVIDIA L4, and a per-op profile.
+- bf16 recall on the cells marked "-".
 - Only one rotation seed was built. In agent a's Python study another seed moved agreement by about 0.5 points.
 - Why the rotation helps recall is not explained. Agent c's file, without the permutation, helps less.
-- The engine on `main` does not know this file format. README, RESULTS.md, the report page and the Hugging Face
-  card are unchanged.

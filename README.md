@@ -1,6 +1,6 @@
 # flung_infer_engine
 
-A small C++/CUDA inference engine for [FLUNG 8B](https://huggingface.co/black-forest-labs/flung-8b), a semi-autoregressive flow language model. It shrinks the 18 GB bf16 checkpoint to a 5.28 GB engine file and runs it on a laptop with an NVIDIA RTX 4060 (8 GB VRAM) and 16 GB of RAM. There is no PyTorch at inference; Python is only used for the offline converter and the tokenizer front end.
+A small C++/CUDA inference engine for [FLUNG 8B](https://huggingface.co/black-forest-labs/flung-8b), a semi-autoregressive flow language model. It shrinks the 18 GB bf16 checkpoint to a 4.46 GB engine file and runs it on a laptop with an NVIDIA RTX 4060 (8 GB VRAM) and 16 GB of RAM. There is no PyTorch at inference; Python is only used for the offline converter and the tokenizer front end.
 
 Project site (visual explainer): <https://electricgoal.github.io/flung_infer_engine/>
 
@@ -8,27 +8,27 @@ Ready-to-use engine files (no conversion needed): <https://huggingface.co/Electr
 
 ## Headline numbers
 
-NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, default engine file (SVDQ: 4-bit weights and activations). Scores: 8 seeds; speeds: 3 seeds. Full tables are in [RESULTS.md](RESULTS.md) and [eval/README.md](eval/README.md).
+NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, default engine file (Orbit: 4-bit weights and activations, no calibration data). Scores: 8 seeds; speeds: 3 seeds. Full tables are in [RESULTS.md](RESULTS.md) and [eval/README.md](eval/README.md).
 
 | | Engine | Original bf16, run by me | Original bf16, lab's number |
 |---|---|---|---|
-| GSM8K (200 problems) | 88.6 | not run | 87.9 |
-| HumanEval (164 problems) | 65.4 | 68.9 | 70.7 |
-| Speed, GSM8K / HumanEval prompts | 145 / 189 tok/s | n/a | n/a |
-| Peak VRAM during eval | 7650 MB | does not fit in 8 GB | n/a |
-| Context | ~3.4k tokens (fp16 KV), ~6.9k (`--kv-fp8`) | n/a | n/a |
-| Reliable recall of a fact | up to ~2.5k tokens before the question | up to ~3k tokens | n/a |
+| GSM8K (200 problems) | 88.0 | not run | 87.9 |
+| HumanEval (164 problems) | 68.5 | 68.9 | 70.7 |
+| Speed, GSM8K / HumanEval prompts | 167 / 232 tok/s | n/a | n/a |
+| Peak VRAM during eval | 6821 MB | does not fit in 8 GB | n/a |
+| Context | ~5.1k tokens (fp16 KV), ~10.2k (`--kv-fp8`) | n/a | n/a |
+| Reliable recall of a fact | up to ~3k tokens before the question | up to ~3k tokens | n/a |
 
-The context figures are interpolated under a 7.3 GB budget, which leaves room for other programs. The default `--ctx 4096` goes over it: it takes 7.6 GB and fits on an 8 GB card only if little else uses the GPU. Otherwise add `--kv-fp8` (6.6 GB). Longer prompts fit, but the model does not use all of the text. It reliably finds a fact up to ~2.5k tokens before the question. At ~3.5k tokens back it finds 1 or 2 of 20, and further back none; a fact near the end is always found, also in an 8k prompt. The original bf16 model reaches further (9 of 20 at ~3.5k back), so this is partly a limit of the model and partly a loss from the 4-bit weights (details in [RESULTS.md](RESULTS.md#recall-in-long-prompts)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
+The context figures are interpolated under a 7.3 GB budget, which leaves room for other programs. The default `--ctx 4096` takes 6.8 GB; `--kv-fp8` brings it to 5.8 GB. Longer prompts fit, but the model does not use all of the text. It reliably finds a fact up to ~3k tokens before the question. At ~3.5k tokens back it finds 13 of 20, at ~3.9k back 8, and from ~4.4k back none; a fact near the end is always found, also in an 8k prompt. Where I ran the original bf16 model on the same prompts, the engine is level with it (13 against 9 at ~3.5k back), so this looks like a limit of the model, not of the compression. The GPTQ and SVDQ weights lose the fact earlier, from ~2.5k back (details in [RESULTS.md](RESULTS.md#recall-in-long-prompts)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
 
-I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4. On the same seeds the engine scores 65.4 with SVDQ (-3.5 points, 95% CI -7.9 to +0.8) and 68.9 with GPTQ v1 (0.0 points, -3.7 to +3.5). Both ranges include 0, so neither loss is proven, but SVDQ may be a little weaker at code ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
+I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4. On the same seeds the engine scores 68.1 (-0.8 points, 95% CI -4.7 to +3.3), so there is no measurable loss ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
 
 ## Requirements
 
 - NVIDIA GPU with sm_89 (main machine: NVIDIA RTX 4060 with 8 GB VRAM, 16 GB RAM, nvcc 13.5; also run on an NVIDIA L4 with CUDA 13.0), CMake, Ninja.
 - Python with `torch`, `numpy`, `safetensors`, `tokenizers` and `jinja2` for the converter and `tools/flung`. Versions I used are pinned under [Pinned versions](#pinned-versions).
-- Disk: 5.3 GB for the engine file, plus 24 GB for the original bf16 model and the SVDQ weights if you convert it yourself (Option B).
-- RAM: converting (Option B) peaks at about 7.2 GB (7.4 GB for GPTQ), so 16 GB is enough.
+- Disk: 4.5 GB for the engine file, plus 18 GB for the original bf16 model if you convert it yourself (Option B).
+- RAM: converting (Option B) peaks at about 7.2 GB, so 16 GB is enough.
 
 ## Quick start
 
@@ -44,31 +44,28 @@ cmake -S . -B build -G Ninja && ninja -C build
 
 You need `out/flung8b.eng` (the quantized model) and the tokenizer in `models/flung-8b/`. Pick **one** option.
 
-**Option A: download it (recommended, about 5.3 GB, no conversion)**
+**Option A: download it (recommended, about 4.5 GB, no conversion)**
 
 ```sh
-hf download ElectricGoal/flung-8b-engine flung8b_svdq.eng --local-dir out
-mv out/flung8b_svdq.eng out/flung8b.eng
+hf download ElectricGoal/flung-8b-engine flung8b_orbit.eng --local-dir out
+mv out/flung8b_orbit.eng out/flung8b.eng
 hf download ElectricGoal/flung-8b-engine tokenizer.json tokenizer_config.json --local-dir models/flung-8b
 ```
 
-**Option B: convert it yourself from the original model (24 GB of downloads, then 5-10 min)**
+**Option B: convert it yourself from the original model (18 GB download, then 1-3 min)**
 
 ```sh
 # download the original bf16 model (CC BY-NC 4.0) into models/flung-8b
 hf download black-forest-labs/flung-8b --local-dir models/flung-8b
 
-# download the SVDQ weights (6 GB) into golden/quant/svdq
-hf download ElectricGoal/flung-8b-engine --include "svdq/*" --local-dir golden/quant
-
 # convert it to the engine file, then check the result
-python tools/convert.py models/flung-8b out/flung8b.eng --svdq golden/quant/svdq
+python tools/convert.py models/flung-8b out/flung8b.eng --orbit 4 --orbit-twice mlp.2
 python tools/check_convert.py models/flung-8b out/flung8b.eng
 ```
 
-The SVDQ weights are on Hugging Face, not in this repo, because of their size. With them the converter builds the engine file of Option A: the same quantized weights, but the last digit of a few table entries can differ with your CPU, so the checksum may not match and replies can be worded differently. Without `--svdq` or `--gptq` it uses plain round-to-nearest W4, which is lower quality (see [RESULTS.md](RESULTS.md)).
+Orbit needs no calibration data, so nothing else has to be downloaded. The converter rebuilds the engine file of Option A up to floating-point rounding: a few hundred of its 5.2 billion 4-bit codes and the last digit of some scales and table entries can differ with your CPU or GPU, so the checksum may not match and replies can be worded differently. Without `--orbit`, `--svdq` or `--gptq` it uses plain round-to-nearest W4, which is lower quality (see [RESULTS.md](RESULTS.md)).
 
-Two other weight versions are available the same way, see [Weight versions](#weight-versions).
+Three other weight versions are available, see [Weight versions](#weight-versions).
 
 ### Step 3. Run
 
@@ -86,8 +83,8 @@ python tools/flung "..." --steps 32               # faster
 | `--seed N` | 1973 | RNG seed. |
 | `--max-new N` | 2048 | Maximum new tokens. |
 | `--ctx N` | 4096 | Context length to allocate. |
-| `--kv-fp8` | off | fp8 KV cache: halves KV memory, so ~6.9k context instead of ~3.4k (GPTQ: ~9.6k instead of ~4.7k). |
-| `--no-a8` (alias `--a16`) | int8 on | fp16 activations instead of int8, in the output head and the GPTQ trunk. The SVDQ trunk always runs int4. `--a8` is accepted and does nothing. |
+| `--kv-fp8` | off | fp8 KV cache: halves KV memory, so ~10.2k context instead of ~5.1k (GPTQ: ~9.6k instead of ~4.7k, SVDQ: ~6.9k instead of ~3.4k). |
+| `--no-a8` (alias `--a16`) | int8 on | fp16 activations instead of int8, in the output head and the GPTQ trunk. The Orbit and SVDQ trunks always run int4. `--a8` is accepted and does nothing. |
 | `--acc32` | fp16 accumulate | fp32 accumulation in the GEMMs (slower). |
 
 The raw engine takes more options (`--stable-stop`, `--temperature`, `--top-p`, `--end-id`, ...), see `src/main.cpp`:
@@ -101,30 +98,33 @@ build/flung_engine out/flung8b.eng [--steps 64|32] [--seed N] [--max-new N] [--c
 
 ## Weight versions
 
-Three sets of 4-bit weights for the same model. SVDQ (the default) takes the least time per forward on the RTX 4060 and is about level with GPTQ on the L4. Over all 764 problems its score is not measurably different from GPTQ v1. **GPTQ v1** is the one to pick if you need longer context (SVDQ takes 0.7 GB more VRAM) or mostly ask for code: it scores 3.8 points more on HumanEval, though that could still be chance (95% CI -0.2 to +7.8).
+Four sets of 4-bit weights for the same model. Orbit (the default) takes the least time per forward and the least VRAM, needs no calibration data, and over all 764 problems scores the same as GPTQ v1. It also recalls facts from further back in a long prompt than GPTQ v1 and SVDQ ([table](RESULTS.md#recall-in-long-prompts)). **GPTQ v1** stays closest to the original model step by step (same token 95.3% of the time, against 93.0% for Orbit). SVDQ was the default before Orbit. Orbit was not run on the L4.
 
-| | GPTQ v1 | GPTQ v2 | SVDQ (default) |
-|---|---|---|---|
-| Engine file on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) | `flung8b_gptq.eng` (4.61 GB) | `flung8b_gptq_v2.eng` (4.61 GB) | `flung8b_svdq.eng` (5.28 GB) |
-| Weights only, for converting | `gptq/` | `gptq_v2/` | `svdq/` |
-| Calibrated on | 6 prompts, 2 of them GSM8K training questions | 256 prompts (general, math, code), none from a benchmark used here | same 256 prompts |
-| Activations | int8 | int8 | int4, plus a rank-128 fp16 branch |
-| HumanEval / GSM8K | 69.2 / 89.2 | 66.5 / 88.9 | 65.4 / 88.6 |
-| MBPP / SVAMP | 67.7 / 85.4 | 66.9 / 85.8 | 66.6 / 87.8 |
-| All 764 problems | 78.3 | 77.5 | 77.6 |
-| Minus v1 (95% CI) | | -0.8 (-2.0 to +0.5) | -0.6 (-2.2 to +0.9) |
-| Time per forward, RTX 4060 | 34.5 ms | 34.4 ms | 30.4 ms |
-| Time per forward, L4 | 25.0 ms | 25.5 ms | 24.5 ms |
-| Speed on an L4, HumanEval / GSM8K | 231 / 170 tok/s | 233 / 176 tok/s | 216 / 169 tok/s |
-| Speed on an L4, MBPP / SVAMP | 147 / 144 tok/s | 146 / 143 tok/s | 117 / 142 tok/s |
-| VRAM on an L4 | 7040 MB | 7040 MB | 7709 MB |
+| | GPTQ v1 | GPTQ v2 | SVDQ | Orbit (default) |
+|---|---|---|---|---|
+| Engine file on [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) | `flung8b_gptq.eng` (4.61 GB) | `flung8b_gptq_v2.eng` (4.61 GB) | `flung8b_svdq.eng` (5.28 GB) | `flung8b_orbit.eng` (4.46 GB) |
+| Weights only, for converting | `gptq/` | `gptq_v2/` | `svdq/` | not needed |
+| Calibrated on | 6 prompts, 2 of them GSM8K training questions | 256 prompts (general, math, code), none from a benchmark used here | same 256 prompts | nothing |
+| Activations | int8 | int8 | int4, plus a rank-128 fp16 branch | int4, after a fixed rotation |
+| HumanEval / GSM8K | 69.2 / 89.2 | 66.5 / 88.9 | 65.4 / 88.6 | 68.5 / 88.0 |
+| MBPP / SVAMP | 67.7 / 85.4 | 66.9 / 85.8 | 66.6 / 87.8 | 67.8 / 87.0 |
+| All 764 problems | 78.3 | 77.5 | 77.6 | 78.3 |
+| Minus v1 (95% CI) | | -0.8 (-2.0 to +0.5) | -0.6 (-2.2 to +0.9) | 0.0 (-1.4 to +1.5) |
+| Time per forward, RTX 4060 | 33.2 ms | 33.3 ms | 28.3 ms | 22.0 ms |
+| Speed on the RTX 4060, HumanEval / GSM8K | 181 / 134 tok/s | not run | 189 / 145 tok/s | 232 / 167 tok/s |
+| Speed on the RTX 4060, MBPP / SVAMP | 111 / 114 tok/s | not run | 99 / 125 tok/s | 156 / 142 tok/s |
+| VRAM on the RTX 4060 | 6981 MB | not run | 7650 MB | 6821 MB |
+| Time per forward, L4 | 25.0 ms | 25.5 ms | 24.5 ms | not run |
+| Speed on an L4, HumanEval / GSM8K | 231 / 170 tok/s | 233 / 176 tok/s | 216 / 169 tok/s | not run |
+| Speed on an L4, MBPP / SVAMP | 147 / 144 tok/s | 146 / 143 tok/s | 117 / 142 tok/s | not run |
+| VRAM on an L4 | 7040 MB | 7040 MB | 7709 MB | not run |
 
-The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. The v2 exams ran on an L4 only. Scores: 64 steps, 8 seeds, 6,112 answers per set. Details: [RESULTS.md](RESULTS.md#weight-versions).
+Orbit is [OrbitQuant](https://arxiv.org/abs/2607.02461) adapted to integer tensor cores; [ORBITQUANT.md](ORBITQUANT.md) has the design and how it was chosen. The two GPTQ versions differ only in calibration: the sample prompts used to decide how each weight is rounded. Size, speed and file format are the same. The v2 exams ran on an L4 only. Scores: 64 steps, 8 seeds, 6,112 answers per set. Details: [RESULTS.md](RESULTS.md#weight-versions).
 
-To use a GPTQ version, download its engine file. You also need the tokenizer from Option A above:
+To use another version, download its engine file. You also need the tokenizer from Option A above:
 
 ```sh
-hf download ElectricGoal/flung-8b-engine flung8b_gptq.eng --local-dir out      # or flung8b_gptq_v2.eng
+hf download ElectricGoal/flung-8b-engine flung8b_gptq.eng --local-dir out      # or flung8b_gptq_v2.eng, flung8b_svdq.eng
 python tools/flung "..." --engine out/flung8b_gptq.eng
 ```
 
@@ -138,15 +138,17 @@ python tools/convert.py models/flung-8b out/flung8b_gptq.eng --gptq golden/quant
 # GPTQ v2 (5.4 GB download)
 hf download ElectricGoal/flung-8b-engine --include "gptq_v2/*" --local-dir golden/quant
 python tools/convert.py models/flung-8b out/flung8b_gptq_v2.eng --gptq golden/quant/gptq_v2
-```
 
-**Experimental on this branch:** a fourth weight set, OrbitQuant, needs no calibration data and takes 22% less time per forward than SVDQ. See [ORBITQUANT.md](ORBITQUANT.md).
+# SVDQ (6 GB download)
+hf download ElectricGoal/flung-8b-engine --include "svdq/*" --local-dir golden/quant
+python tools/convert.py models/flung-8b out/flung8b_svdq.eng --svdq golden/quant/svdq
+```
 
 ## Where the files are
 
 | File | Where to get it |
 |---|---|
-| Engine files `flung8b_svdq.eng` (default), `flung8b_gptq.eng`, `flung8b_gptq_v2.eng`, `flung8b_w8.eng` (8-bit control) | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) |
+| Engine files `flung8b_orbit.eng` (default), `flung8b_svdq.eng`, `flung8b_gptq.eng`, `flung8b_gptq_v2.eng`, `flung8b_w8.eng` (8-bit control) | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine) |
 | 4-bit weights `gptq/`, `gptq_v2/`, `svdq/` | [Hugging Face](https://huggingface.co/ElectricGoal/flung-8b-engine/tree/main) |
 | Original model, its code and tokenizer | [black-forest-labs/flung-8b](https://huggingface.co/black-forest-labs/flung-8b) |
 | Every benchmark reply | this repo, `eval/results/` |
@@ -156,23 +158,23 @@ python tools/convert.py models/flung-8b out/flung8b_gptq_v2.eng --gptq golden/qu
 
 ## How it works
 
-- **4-bit trunk.** Trunk weights are W4, the head and input projection are W8. This is what takes 18 GB down to 5.28 GB (4.61 GB with GPTQ).
-- **Small whole-number activations.** All four trunk linears (qkv, proj, mlp0, mlp2) run on integer tensor cores. SVDQ, the default, uses int4 activations (W4A4) in groups of 64, plus a rank-128 fp16 branch that makes up for part of the rounding error. GPTQ uses int8 activations (W4A8) in groups of 128. Each group has its own scale per token, so outlier channels only affect their own group. The output head runs on int8 tensor cores with both.
-- **Less memory traffic.** A block is only 128 tokens, so reading the weights is a large part of a forward. The output head notes the best score of every 128 vocabulary entries, and the sampler opens only the chunks it needs. For SVDQ, weights go from memory straight to registers, and the low-rank branch, quantizing, LN and SwiGLU are merged into the GEMMs. The full list is in [RESULTS.md](RESULTS.md#how-the-engine-is-made-fast).
+- **4-bit trunk.** Trunk weights are W4, the head and input projection are W8. This is what takes 18 GB down to 4.46 GB (4.61 GB with GPTQ, 5.28 GB with SVDQ).
+- **Small whole-number activations.** All four trunk linears (qkv, proj, mlp0, mlp2) run on integer tensor cores. Orbit, the default, first rotates each input with a fixed permutation, signs and a Hadamard transform. That spreads outlier channels over all values, so one scale per token and one fixed int4 grid are enough (W4A4), and nothing has to be calibrated. SVDQ uses int4 activations in groups of 64, plus a rank-128 fp16 branch that makes up for part of the rounding error. GPTQ uses int8 activations (W4A8) in groups of 128. With those two, each group has its own scale per token, so outlier channels only affect their own group. The output head runs on int8 tensor cores with all of them.
+- **Less memory traffic.** A block is only 128 tokens, so reading the weights is a large part of a forward. The output head notes the best score of every 128 vocabulary entries, and the sampler opens only the chunks it needs. For Orbit and SVDQ, weights go from memory straight to registers, and quantizing, LN and SwiGLU are merged into the GEMM kernels, together with Orbit's rotation or SVDQ's low-rank branch. Orbit's GEMM reads only 4-bit codes: it has no group scales, zero points or low-rank branch. The full list is in [RESULTS.md](RESULTS.md#how-the-engine-is-made-fast).
 - **Precomputed modulation.** The time-conditioning tables are computed once per (steps, step) at conversion time and stored in the engine file.
 - **Pre-normalized fp16 embedding**, stored in the file.
 - **fp8 KV cache** (optional) to stretch context, since the KV cache is what limits it on 8 GB.
 - **CUDA graphs** for the forward pass, and a sampler on the GPU (Philox noise, SDE backtrack, sparse top-p clean estimate with dense fallback).
 
-Details and diagrams are on the [project site](https://electricgoal.github.io/flung_infer_engine/); design notes are in [PLAN.md](PLAN.md) and [SAMPLER_NOTES.md](SAMPLER_NOTES.md).
+Details and diagrams are on the [project site](https://electricgoal.github.io/flung_infer_engine/); design notes are in [PLAN.md](PLAN.md), [SAMPLER_NOTES.md](SAMPLER_NOTES.md) and [ORBITQUANT.md](ORBITQUANT.md).
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `src/` | Kernels (`gemm.cu`, `gemm_a8.cu`, `gemm_a4.cu` for SVDQ, `head.cu` for the output head, `attn.cu`, `ops.cu`, `sampler.cu`), Ops (`flung_ops.*`), the FLUNG model and sampler loop (`engine.cu`), the engine-file loader (`weights.*`), `main.cpp` (`flung_engine`) |
+| `src/` | Kernels (`gemm.cu`, `gemm_a8.cu`, `gemm_a4.cu` for SVDQ, `gemm_orbit.cu` for Orbit, `head.cu` for the output head, `attn.cu`, `ops.cu`, `sampler.cu`), Ops (`flung_ops.*`), the FLUNG model and sampler loop (`engine.cu`), the engine-file loader (`weights.*`), `main.cpp` (`flung_engine`) |
 | `src/rt/` | Model-agnostic runtime: Op registry, init forward, graph regions, side streams, trace (see [Engine structure](#engine-structure)) |
-| `tools/` | `convert.py` (checkpoint -> engine file), `check_convert.py`, `flung` (chat CLI) |
+| `tools/` | `convert.py` (checkpoint -> engine file), `orbit.py` (Orbit's rotation and grids), `check_convert.py`, `flung` (chat CLI) |
 | `tests/` | GEMM unit test, kernel parity, golden replay, benchmarks and profiling helpers |
 | `eval/` | GSM8K / HumanEval / MBPP / SVAMP harness and recorded results, see [eval/README.md](eval/README.md) |
 | `ref/` | Python bf16 reference, quantization study, the GPTQ v2 / SVDQ quantizer (`svdq.py`, `svdq_run.py`) and recipe generators |
@@ -197,9 +199,12 @@ Split-K autotuning reorders the fp32 sums, so it is off by default to keep outpu
 ```sh
 python tests/make_gemm_case.py out/g4.bin 3584 3584 4 && build/test_gemm out/g4.bin 4 1   # GEMM unit test
 python tests/make_gemm_case.py out/a4.bin 3584 3584 4 128 && build/test_gemm_a4 out/a4.bin 1  # same for SVDQ's int4 GEMM
-FLUNG_DUMP=out/dump.bin build/flung_engine out/flung8b.eng --max-new 1 < ids.txt          # per-layer dump
-python tests/parity_layers.py models/flung-8b out/flung8b.eng out/dump.bin "$(cat ids.txt)" # parity vs fp32 CPU reference
+python tests/make_orbit_case.py out/o.bin 3584 9600 4 1 2 && build/test_orbit out/o.bin 2     # same for Orbit's GEMM
+python tools/orbit.py                                                                     # Orbit's rotation and grids, self-test
+FLUNG_DUMP=out/dump.bin build/flung_engine out/flung8b_gptq.eng --max-new 1 < ids.txt     # per-layer dump
+python tests/parity_layers.py models/flung-8b out/flung8b_gptq.eng out/dump.bin "$(cat ids.txt)" # parity vs fp32 CPU reference (GPTQ and RTN files)
 tests/replay_golden.sh natalia_s64          # replay vs golden/<run> (teacher-forced + free), needs the golden dumps
+tests/forced_all.sh out/flung8b.eng         # teacher-forced agreement over all 8 golden runs
 tests/a8_gemm_check.sh                      # W4A8 GEMM vs reference + speed
 tests/long_context.sh 150 [--no-a8|--kv-fp8]  # needle in a ~3.8k-token prompt
 FLUNG_PROFILE=1 build/flung_engine out/flung8b.eng < ids.txt                              # per-op ms per forward
@@ -212,7 +217,8 @@ Test scripts pass extra args to `flung_engine`, so they use the defaults unless 
 ## Limitations
 
 - Built and tuned on one GPU (NVIDIA RTX 4060, 8 GB VRAM, sm_89, in a laptop with 16 GB RAM) with nvcc 13.5. It also runs on an NVIDIA L4 (sm_89, CUDA 13.0), where the weight versions were compared. Nothing else is tested.
-- HumanEval is 5.3 pt under the lab number (65.4 vs 70.7, 8 seeds). The original bf16 model is also under it in my setup (68.9 vs 70.7). The other 3.5 pt may come from SVDQ, or may be chance (95% CI -7.9 to +0.8); GPTQ v1 scores 69.2. The lab's exact prompt and extraction are not published, so I could not close it.
+- HumanEval is 2.2 pt under the lab number (68.5 vs 70.7, 8 seeds). The original bf16 model is also under it in my setup (68.9 vs 70.7), and the engine is not measurably below that. The lab's exact prompt and extraction are not published, so I could not close it.
+- Orbit, the default, was measured on the RTX 4060 only. Step by step it picks the same token as the original a little less often than GPTQ v1 (93.0% against 95.3%), and its blocks take about 3 more forwards to settle.
 - W4 free-run trajectories diverge from bf16 earlier than a W8 trunk does, and throughput swings with when the stable-stop rule fires.
 - Some HumanEval failures are garbled code (for example `range(1 1)`). The original bf16 model does this too.
 
@@ -226,3 +232,4 @@ nvcc 13.5 (CUDA UMD 13.5, driver 620.85.02), torch 2.15.0+cu132, tokenizers 0.23
 - Tokenizer: Qwen3's, Apache 2.0.
 - Calibration prompts in `golden/quant/refit/calib_mixed_prompts.jsonl`: picked from [Dolly 15k](https://huggingface.co/datasets/databricks/databricks-dolly-15k) (Databricks, CC BY-SA 3.0), [MATH](https://huggingface.co/datasets/EleutherAI/hendrycks_math) (MIT) and [CodeAlpaca 20k](https://huggingface.co/datasets/sahil2801/CodeAlpaca-20k) (CC BY 4.0); each keeps its license.
 - Paper: Abdessaied et al., *Towards Training Your Language Flow Model from Scratch*, 2026, arXiv:2612.06003.
+- Orbit follows OrbitQuant, arXiv:2607.02461; SVDQ follows SVDQuant, arXiv:2411.05007.

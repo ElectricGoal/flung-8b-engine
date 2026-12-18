@@ -1,0 +1,95 @@
+19:29:10 == speed: stop rule off, fp8 KV, 21 alternating runs on a warm GPU
+SPEED gptq 1 31.53 5932 107
+SPEED svdq 1 27.27 6599 109
+SPEED orbit 1 21.60 5777 107
+SPEED gptq 2 31.52 5932 107
+SPEED svdq 2 28.73 6599 109
+SPEED orbit 2 21.75 5777 107
+SPEED gptq 3 32.71 5932 107
+SPEED svdq 3 28.59 6599 109
+SPEED orbit 3 21.87 5777 107
+SPEED gptq 4 33.48 5932 107
+SPEED svdq 4 28.16 6599 109
+SPEED orbit 4 22.66 5777 107
+SPEED gptq 5 31.13 5932 107
+SPEED svdq 5 28.90 6599 109
+SPEED orbit 5 21.78 5777 107
+SPEED gptq 6 33.36 5932 107
+SPEED svdq 6 28.08 6599 109
+SPEED orbit 6 22.06 5777 107
+SPEED gptq 7 33.86 5932 107
+SPEED svdq 7 28.02 6599 109
+SPEED orbit 7 21.99 5777 107
+SPEED gptq 8 33.86 5932 107
+SPEED svdq 8 28.86 6599 109
+SPEED orbit 8 21.76 5777 107
+SPEED gptq 9 33.40 5932 107
+SPEED svdq 9 28.76 6599 109
+SPEED orbit 9 21.86 5777 107
+SPEED gptq 10 31.81 5932 107
+SPEED svdq 10 27.06 6599 109
+SPEED orbit 10 21.75 5777 107
+SPEED gptq 11 31.55 5932 107
+SPEED svdq 11 27.24 6599 109
+SPEED orbit 11 22.03 5777 107
+SPEED gptq 12 33.83 5932 107
+SPEED svdq 12 28.31 6599 109
+SPEED orbit 12 21.89 5777 107
+SPEED gptq 13 33.87 5932 107
+SPEED svdq 13 29.00 6599 109
+SPEED orbit 13 21.98 5777 107
+SPEED gptq 14 31.66 5932 107
+SPEED svdq 14 28.97 6599 109
+SPEED orbit 14 22.42 5777 107
+SPEED gptq 15 32.77 5932 107
+SPEED svdq 15 26.89 6599 109
+SPEED orbit 15 22.48 5777 107
+SPEED gptq 16 31.32 5932 107
+SPEED svdq 16 29.06 6599 109
+SPEED orbit 16 21.74 5777 107
+SPEED gptq 17 33.69 5932 107
+SPEED svdq 17 28.82 6599 109
+SPEED orbit 17 22.04 5777 107
+SPEED gptq 18 33.76 5932 107
+SPEED svdq 18 27.14 6599 109
+SPEED orbit 18 21.96 5777 107
+SPEED gptq 19 32.56 5932 107
+SPEED svdq 19 28.68 6599 109
+SPEED orbit 19 22.69 5777 107
+SPEED gptq 20 32.39 5932 107
+SPEED svdq 20 28.74 6599 109
+SPEED orbit 20 21.97 5777 107
+SPEED gptq 21 33.46 5932 107
+SPEED svdq 21 28.41 6599 109
+SPEED orbit 21 22.00 5777 107
+19:33:09 == peak VRAM per context, one gsm8k0 reply
+VRAM orbit fp16 ctx 2048 20.56 5823 110
+VRAM orbit fp16 ctx 4096 20.55 6821 110
+VRAM orbit fp16 ctx 4608 20.57 7073 110
+VRAM orbit fp16 ctx 5120 20.56 7320 110
+VRAM orbit fp8 ctx 4096 21.30 5777 107
+VRAM orbit fp8 ctx 6144 22.69 6284 107
+VRAM orbit fp8 ctx 8192 21.50 6792 107
+VRAM orbit fp8 ctx 9216 21.36 7043 107
+VRAM orbit fp8 ctx 10240 21.28 7299 107
+VRAM orbit fp8 ctx 11264 21.38 7551 107
+19:33:26 == long_context
+[7 tok | 33.6 tok/s | 6.0 fwd/block | 29.8 ms/fwd | prefill 3791 tok 731 ms | peak VRAM 5907 MB | steps 64 seed 1973]
+PERIWINKLE-47
+[7 tok | 30.0 tok/s | 6.0 fwd/block | 33.3 ms/fwd | prefill 3791 tok 772 ms | peak VRAM 7073 MB | steps 64 seed 1973]
+PERIWINKLE-47
+19:33:30 == recall, remaining 18 cells
+19:35:22 recall 2000,3000 start,middle,end,multi done
+19:36:09 recall 4000 middle,end done
+19:37:19 recall 5000 end,multi done
+19:40:04 recall 6000 start,end,multi done
+19:43:33 recall 8000 start,end,multi done
+RECALL 2000 start=20/20 middle=20/20 end=20/20 multi=19/20 peak 5336
+RECALL 3000 start=17/20 middle=20/20 end=19/20 multi=19/20 peak 5571
+RECALL 4000 start=13/20 middle=20/20 end=18/20 multi=16/20 peak 5810
+RECALL 5000 start=0/20 middle=20/20 end=20/20 multi=8/20 peak 6062
+RECALL 6000 start=0/20 middle=18/20 end=19/20 multi=8/20 peak 6301
+RECALL 8000 start=0/20 middle=8/20 end=20/20 multi=6/20 peak 6792
+19:43:33 == GSM8K behind filler
+FILLER {0: 85, 4000: 86, 8000: 82} {0: 5097, 4000: 6062, 8000: 7043}
+19:56:05 ALL DONE
