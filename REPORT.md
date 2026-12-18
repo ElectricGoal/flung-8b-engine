@@ -64,6 +64,8 @@ directly in the tensor-core fragment order. The rotation cancels in W' x' = W x;
   registers, 2 warps x 64 rows x 32 columns per CTA, split-K), int32 accumulators over the whole K, epilogue
   `y = sx * sw * (acc + cx + cw)`. With GLU (mlp.0) the converter interleaves gate and up rows per 32 so the epilogue
   writes silu(gate) * up in fp16 directly.
+- Time per op in a forward (`FLUNG_PROFILE`, ungraphed, ms, job 8), `orbit_mix` vs SVDQ: qkv 4.32 vs 5.57, proj 1.94
+  vs 2.30, mlp.0 7.45 vs 9.82, mlp.2 (int8) 4.78 vs 5.04; total 24.1 vs 28.4. `orbit_m8w`'s int8 mlp.0 takes 9.69.
 - Speed of the GEMM alone vs SVDQ's (`test_orbit` / `test_gemm_a4`, RTX 4060, ms): qkv 0.103 vs 0.145, proj 0.049 vs
   0.058, mlp.0 with GLU 0.216 vs 0.252, mlp.2 0.124 vs 0.168 (int8 activations: 0.207).
 
@@ -113,8 +115,10 @@ back with SVDQ (job 6), `orbit_mix` back to back with GPTQ v1 (job 7). My SVDQ a
 | Peak VRAM at `--ctx 4096` (fp16 KV), MB | 7643 | 6976 | 6823 | 6823 |
 | Weights in VRAM, MB | 5233 | 4565 | 4411 | 4411 |
 | Engine file, bytes | 5 279 433 984 | 4 612 122 880 | 4 458 028 800 | 4 458 032 896 |
-| Recall 4000 / start, exact of 20 (fp8 KV; bf16: 9) | RECALL_S1 | RECALL_G1 | 11 | 6 |
-| Recall 6000 / middle, exact of 20 (fp8 KV) | RECALL_S2 | RECALL_G2 | 18 | 14 |
+| Recall 4000 / start, exact of 20 (fp8 KV; bf16: 9) | 1 | 2 | **11** | 6 |
+| Recall 6000 / middle, exact of 20 (fp8 KV) | 7 | 7 | **18** | 14 |
+| Peak VRAM in the recall runs, 4000 / 6000 tokens, MB | 6632 / 7106 | 5966 / 6440 | 5812 / 6286 | 5812 / 6286 |
+| Time per forward, bench (one prompt, fp8 KV, 3 rounds alternated, job 8) | 28.75 | 33.06 | 23.60 | 26.15 |
 | Calibration data needed | yes | yes | **no** | **no** |
 
 \* `fast_svdq` / `fast_gptq` from `eval/results` (same GPU, earlier binary); seed 1973 equals my runs.
