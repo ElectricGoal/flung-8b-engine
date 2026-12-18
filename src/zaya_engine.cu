@@ -4,7 +4,9 @@
 // quantized once; each expert that has tokens runs its GEMMs over all rows, and each row keeps its own expert's output.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <random>
 #include <stdexcept>
 
 #include "zaya.h"
@@ -42,14 +44,15 @@ Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string
   dout_ = w_.linear("draft.out");
   head_.acc16 = dout_.acc16 = getenv("ZAYA_HEAD_ACC32") == nullptr;  // fp16 accumulation per 64-k tile, as FLUNG's head
   w1_ = w_.as<half>("draft.w1");
-  w2_ = w_.as<half>("draft.w2");
+  w2q_ = w_.as<int8_t>("draft.w2q");
+  w2s_ = w_.as<float>("draft.w2s");
   for (int l = 0; l < L_; l++) {
     const std::string p = "layers." + std::to_string(l) + ".";
     LayerW w;
     auto f = [&](const char* n) { return w_.as<float>(p + n); };
     w.ln1 = f("ln1"), w.ln2 = f("ln2"), w.dw = f("conv.dw"), w.dw_b = f("conv.dw_b"), w.g = f("conv.g"), w.g_b = f("conv.g_b");
     w.temp = f("temp"), w.res1 = f("res1"), w.res2 = f("res2");
-    w.down_t = f("router.down_t"), w.down_b = f("router.down_b"), w.eda = f("router.eda"), w.rnorm = f("router.norm");
+    w.rdown = f("router.down"), w.down_b = f("router.down_b"), w.eda = f("router.eda"), w.rnorm = f("router.norm");
     w.fc1_t = f("router.fc1_t"), w.fc1_b = f("router.fc1_b"), w.fc2_t = f("router.fc2_t"), w.fc2_b = f("router.fc2_b");
     w.out_t = f("router.out_t"), w.rbias = f("router.bias");
     w.qkv = w_.linear(p + "qkv");
@@ -62,6 +65,17 @@ Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string
     lw_.push_back(w);
   }
   cap_ = (ctx + 2 * CANVAS + 63) / 64 * 64;
+  {  // RoPE as transformers computes it: inv_freq and position * inv_freq in fp32, cos / sin of that (here in double)
+    std::vector<float2> rope(static_cast<size_t>(cap_ + 2 * CANVAS) * (ROT / 2));
+    for (int p = 0; p < cap_ + 2 * CANVAS; p++)
+      for (int j = 0; j < ROT / 2; j++) {
+        const float inv = static_cast<float>(1.0 / std::pow(static_cast<double>(theta_), (2.0 * j) / ROT));
+        const double a = static_cast<double>(static_cast<float>(p) * inv);
+        rope[static_cast<size_t>(p) * (ROT / 2) + j] = make_float2(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+      }
+    rope_ = dalloc<float2>(rope.size());
+    CK(cudaMemcpy(rope_, rope.data(), rope.size() * sizeof(float2), cudaMemcpyHostToDevice));
+  }
   CK(cudaStreamCreateWithFlags(&st_, cudaStreamNonBlocking));
   meta_ = dalloc<RowMeta>(1);
   map_ = dalloc<int>(2 * MAXM);
@@ -85,6 +99,12 @@ Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string
   expert_ = dalloc<int>(MAXM);
   amax_ = dalloc<int>(MAXM);
   keys_ = dalloc<unsigned long long>(16);
+  probs_ = dalloc<float>(static_cast<size_t>(CANVAS) * V_);
+  dz_ = dalloc<float>(static_cast<size_t>(CANVAS) * V_);
+  dprobs_ = dalloc<float>(static_cast<size_t>(CANVAS) * V_);
+  tmp_ = dalloc<float>(V_);
+  small_ = dalloc<float>(64);
+  dtok_ = dalloc<int>(CANVAS);
   ob_.a = dalloc<uint32_t>(ZD * 128 / 4);  // int8 activations at K = 2048 (int4 needs half)
   ob_.x = dalloc<float2>(MAXM);
   CK(cudaMallocHost(&hmeta_, sizeof(RowMeta) + 2 * MAXM * sizeof(int)));
@@ -93,7 +113,7 @@ Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string
 
 Engine::~Engine() {
   for (void* p : std::initializer_list<void*>{meta_, map_, h_, C_, state_, xq_, rs_, prob_, logits_, dlogits_, x_, X_, U_, Q_, O_,
-                                              Kc_, Vc_, expert_, amax_, keys_, ob_.a, ob_.x, Ce_, Ue_})
+                                              Kc_, Vc_, expert_, amax_, keys_, ob_.a, ob_.x, Ce_, Ue_, probs_, dz_, dprobs_, tmp_, small_, dtok_, rope_})
     cudaFree(p);
   cudaFreeHost(hmeta_);
   cudaFreeHost(hexp_);
@@ -117,22 +137,34 @@ void Engine::forward(const RowMeta& m, int nhead, const int* head_rows, int ncan
   std::copy(canvas_rows, canvas_rows + ncanvas, maps + MAXM);
   CK(cudaMemcpyAsync(meta_, hmeta_, sizeof(RowMeta), cudaMemcpyHostToDevice, st_));
   CK(cudaMemcpyAsync(map_, maps, 2 * MAXM * sizeof(int), cudaMemcpyHostToDevice, st_));
+  static const bool prof = getenv("ZAYA_PROFILE") != nullptr;  // host-timed sections with a sync after each (slower)
+  static double tsec[5] = {};
+  static int tn = 0;
+  auto tick = [&](int i, Clock::time_point& t) {
+    if (!prof) return;
+    CK(cudaStreamSynchronize(st_));
+    tsec[i] += ms_since(t);
+    t = Clock::now();
+  };
+  auto tp = Clock::now();
   embed_rows(meta_, M, eq_, es_, in_bias_, in_scale_, h_, st_);
   const size_t kvl = static_cast<size_t>(NKV) * cap_ * HDZ;
   for (int l = 0; l < L_; l++) {
     const LayerW& w = lw_[l];
     rmsnorm_rows(h_, nullptr, M, w.ln1, eps_, x_, st_);
     orbit_linear(x_, w.qkv, ob_, C_, 1, st_);
-    cca(C_, state_ + static_cast<size_t>(l) * 2 * QKV, meta_, M, w, theta_, Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_,
+    cca(C_, state_ + static_cast<size_t>(l) * 2 * QKV, meta_, M, w, rope_, Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_,
         xq_ + static_cast<size_t>(l) * MAXM * QKV, st_);
     attention_zaya(Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_, meta_, M, O_, st_);
     orbit_linear(O_, w.o, ob_, C_, 1, st_);
     residual_scale(h_, C_, w.res1, M, st_);
+    tick(0, tp);
     rmsnorm_rows(h_, nullptr, M, w.ln2, eps_, x_, st_);
     router(x_, M, w, l > 0, rs_, expert_, prob_, eps_, st_);
     CK(cudaMemcpyAsync(hexp_, expert_, M * sizeof(int), cudaMemcpyDeviceToHost, st_));
     orbit_prep(x_, w.gate_up[0], ob_, st_);  // every expert of a layer shares the rotation of its input
     CK(cudaStreamSynchronize(st_));
+    tick(1, tp);
     bool used[NE] = {};
     for (int r = 0; r < M; r++)
       if (hexp_[r] >= 0) used[hexp_[r]] = true;
@@ -143,15 +175,21 @@ void Engine::forward(const RowMeta& m, int nhead, const int* head_rows, int ncan
     for (int e = 0; e < NE; e++)
       if (used[e]) orbit_gemm(w.down[e], ob_, Ce_ + static_cast<size_t>(e) * MAXM * ZD, 1, false, st_);
     moe_residual(h_, Ce_, expert_, prob_, w.res2, M, st_);
+    tick(2, tp);
   }
   if (nhead) {
     rmsnorm_rows(h_, map_, nhead, final_norm_, eps_, x_, st_);
-    gemm(x_, head_, logits_, 1, st_);
+    head_.orbit ? orbit_linear(x_, head_, ob_, logits_, 1, st_) : gemm(x_, head_, logits_, 1, st_);
+    tick(3, tp);
   }
   if (ncanvas) {
     rmsnorm_rows(h_, map_ + MAXM, ncanvas, final_norm_, eps_, X_, st_);
-    gemm(X_, dout_, dlogits_, 1, st_);
+    dout_.orbit ? orbit_linear(X_, dout_, ob_, dlogits_, 1, st_) : gemm(X_, dout_, dlogits_, 1, st_);
+    tick(4, tp);
   }
+  if (prof && ++tn % 4 == 0)
+    fprintf(stderr, "profile, ms per forward over %d: attention %.2f, router+sync %.2f, experts %.2f, head %.2f, draft head %.2f\n", tn,
+            tsec[0] / tn, tsec[1] / tn, tsec[2] / tn, tsec[3] / tn, tsec[4] / tn);
 }
 
 namespace {
@@ -194,12 +232,32 @@ std::vector<float> Engine::score(const std::vector<int>& ids, int) {
 }
 
 Result Engine::generate(const std::vector<int>& prompt, const Cfg& cfg) {
-  if (cfg.temperature > 0.f) throw std::runtime_error("only greedy decoding is implemented");
   const int len = static_cast<int>(prompt.size()), K = cfg.spec ? cfg.drafts : 0;
   if (len < 1 || K < 0 || K > CANVAS - 1 || len + cfg.max_new + K + 2 * CANVAS > cap_)
     throw std::runtime_error("prompt empty or too long for the context, or bad draft count");
   const int mask_id = static_cast<int>(w_.config()["mask_token_id"].i());
+  const float dscale = 1.f / static_cast<float>(w_.config()["draft_temperature_scale"].num);
+  const bool greedy = !(cfg.temperature > 0.f);
+  std::mt19937_64 rng(cfg.seed);
+  auto unif = [&] { return 1.f - std::uniform_real_distribution<float>(0.f, 1.f)(rng); };  // (0, 1]
   auto is_eos = [&](int t) { return std::find(eos_.begin(), eos_.end(), t) != eos_.end(); };
+  auto fetch = [&](const void* src, size_t bytes) {
+    CK(cudaMemcpyAsync(hexp_, src, bytes, cudaMemcpyDeviceToHost, st_));
+    CK(cudaStreamSynchronize(st_));
+    return hexp_;
+  };
+  // one token from logits row `row` (greedy: argmax; else temperature + top-p)
+  auto sample_target = [&](int row) {
+    if (greedy) {
+      argmax_rows(logits_ + static_cast<size_t>(row) * V_, V_, 1, amax_, st_);
+    } else {
+      softmax_topp(logits_ + static_cast<size_t>(row) * V_, V_, 1, cfg.temperature, cfg.top_p, probs_, st_);
+      Uniforms u{};
+      u.u[0] = unif();
+      sample_rows(probs_, V_, 1, u, amax_, st_);
+    }
+    return fetch(amax_, sizeof(int))[0];
+  };
   Result res;
   CK(cudaMemsetAsync(state_, 0, sizeof(float) * L_ * 2 * QKV, st_));
   auto t0 = Clock::now();
@@ -219,21 +277,77 @@ Result Engine::generate(const std::vector<int>& prompt, const Cfg& cfg) {
     forward(m, fin ? 1 : 0, &last, fin && K ? CANVAS : 0, cr.data());
     commit_state(state_, xq_, L_, n >= 2 ? n - 2 : -1, n - 1, st_);
   }
-  argmax_rows(logits_, V_, 1, amax_, st_);
-  CK(cudaMemcpyAsync(hexp_, amax_, sizeof(int), cudaMemcpyDeviceToHost, st_));
-  CK(cudaStreamSynchronize(st_));
+  int t = sample_target(0), A = len, a = 0;
   res.prefill_ms = ms_since(t0);
   t0 = Clock::now();
-  int t = hexp_[0], A = len, a = 0;
   res.ids.push_back(t);
   std::vector<int> d(K);
-  unsigned long long* hkeys = reinterpret_cast<unsigned long long*>(hexp_ + MAXM);
-  auto draft = [&](int acc) {  // K drafts from canvas rows acc+1+i (clamped), Markov chain from t
+  // K drafts from canvas rows acc+1+i (clamped), Markov chain from t; sampled drafts keep their distributions in dprobs_
+  double draft_ms = 0;
+  auto draft = [&](int acc) {
+    const auto td = Clock::now();
     CK(cudaMemsetAsync(keys_, 0, K * sizeof(unsigned long long), st_));
-    for (int i = 0; i < K; i++) draft_step(dlogits_ + static_cast<size_t>(std::min(acc + 1 + i, CANVAS - 1)) * V_, V_, w1_, w2_, t, keys_, i, st_);
-    CK(cudaMemcpyAsync(hkeys, keys_, K * sizeof(unsigned long long), cudaMemcpyDeviceToHost, st_));
-    CK(cudaStreamSynchronize(st_));
-    for (int i = 0; i < K; i++) d[i] = static_cast<int>(0xffffffffu - static_cast<uint32_t>(hkeys[i]));
+    for (int i = 0; i < K; i++) {
+      const float* base = dlogits_ + static_cast<size_t>(std::min(acc + 1 + i, CANVAS - 1)) * V_;
+      if (greedy) {
+        draft_step(base, V_, w1_, w2q_, w2s_, t, keys_, i, st_);
+        continue;
+      }
+      float* z = dz_ + static_cast<size_t>(i) * V_;
+      draft_step(base, V_, w1_, w2q_, w2s_, t, keys_, i, st_, dtok_, z, dscale);
+      softmax_topp(z, V_, 1, cfg.temperature, 1.f, dprobs_ + static_cast<size_t>(i) * V_, st_);
+      Uniforms u{};
+      u.u[0] = unif();
+      sample_rows(dprobs_ + static_cast<size_t>(i) * V_, V_, 1, u, dtok_ + i, st_);
+    }
+    if (greedy) {
+      const auto* k = reinterpret_cast<const unsigned long long*>(fetch(keys_, K * sizeof(unsigned long long)));
+      for (int i = 0; i < K; i++) d[i] = static_cast<int>(0xffffffffu - static_cast<uint32_t>(k[i]));
+    } else {
+      const int* k = fetch(dtok_, K * sizeof(int));
+      std::copy(k, k + K, d.begin());
+    }
+    draft_ms += ms_since(td);
+  };
+  // block verification (Sun et al. 2024, vLLM's "block" rejection sampler): accepted count tau, and the token after them
+  auto verify_sampled = [&](int& tau) {
+    softmax_topp(logits_, V_, K + 1, cfg.temperature, cfg.top_p, probs_, st_);
+    pick(probs_, V_, dtok_, K, small_, st_);
+    pick(dprobs_, V_, dtok_, K, small_ + 16, st_);
+    std::vector<float> pv(K);
+    {
+      const float* f = reinterpret_cast<const float*>(fetch(small_, 32 * sizeof(float)));
+      float prev = 1.f;
+      for (int i = 0; i < K; i++) pv[i] = prev = std::min(1.f, prev * f[i] / f[16 + i]);
+    }
+    std::vector<float> r(K, 0.f);
+    if (K > 1) {
+      Uniforms c{};
+      for (int i = 0; i + 1 < K; i++) c.u[i] = pv[i];
+      residual_mass(probs_ + V_, dprobs_ + V_, V_, K - 1, c, small_, nullptr, st_);
+      const float* f = reinterpret_cast<const float*>(fetch(small_, (K - 1) * sizeof(float)));
+      for (int i = 1; i < K; i++) r[i] = f[i - 1];
+    }
+    tau = 0;
+    for (int i = 0; i < K; i++) {
+      float h = pv[i];
+      if (i < K - 1) {
+        const float den = r[i + 1] + 1.f - pv[i];
+        h = den > 0.f ? r[i + 1] / den : 1.f;
+      }
+      if (unif() <= h) tau = i + 1;
+    }
+    Uniforms u{};
+    u.u[0] = unif();
+    const float* row = probs_ + static_cast<size_t>(tau) * V_;
+    if (tau < K) {
+      Uniforms c{};
+      c.u[0] = tau ? pv[tau - 1] : 1.f;
+      residual_mass(row, dprobs_ + static_cast<size_t>(tau) * V_, V_, 1, c, small_, tmp_, st_);
+      if (reinterpret_cast<const float*>(fetch(small_, sizeof(float)))[0] > 0.f) row = tmp_;
+    }
+    sample_rows(row, V_, 1, u, amax_, st_);
+    return fetch(amax_, sizeof(int))[0];
   };
   if (K) draft(0);
   while (!is_eos(t) && static_cast<int>(res.ids.size()) < cfg.max_new) {
@@ -250,10 +364,18 @@ Result Engine::generate(const std::vector<int>& prompt, const Cfg& cfg) {
     }
     forward(m, 1 + K, hr.data(), K ? CANVAS : 0, cr.data());
     res.forwards++;
-    argmax_rows(logits_, V_, 1 + K, amax_, st_);
-    CK(cudaMemcpyAsync(hexp_, amax_, (1 + K) * sizeof(int), cudaMemcpyDeviceToHost, st_));
-    CK(cudaStreamSynchronize(st_));
-    for (a = 0; a < K && hexp_[a] == d[a]; a++) {
+    int next;
+    if (greedy) {
+      argmax_rows(logits_, V_, 1 + K, amax_, st_);
+      const int* g = fetch(amax_, (1 + K) * sizeof(int));
+      for (a = 0; a < K && g[a] == d[a]; a++) {
+      }
+      next = g[a];
+    } else if (K) {
+      next = verify_sampled(a);
+    } else {
+      a = 0;
+      next = sample_target(0);
     }
     commit_state(state_, xq_, L_, a >= 1 ? a - 1 : -1, a, st_);
     bool stop = false;
@@ -263,13 +385,14 @@ Result Engine::generate(const std::vector<int>& prompt, const Cfg& cfg) {
     }
     res.accepted += a;
     if (stop) break;
-    t = hexp_[a];
+    t = next;
     res.ids.push_back(t);
     A += a + 1;
     if (K && !is_eos(t)) draft(a);
   }
   CK(cudaStreamSynchronize(st_));
   res.decode_ms = ms_since(t0);
+  if (getenv("ZAYA_PROFILE")) fprintf(stderr, "drafting %.2f ms per forward\n", draft_ms / std::max(1, res.forwards));
   return res;
 }
 

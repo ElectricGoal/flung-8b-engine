@@ -23,7 +23,7 @@ struct RowMeta {
 
 struct LayerW {
   const float *ln1, *ln2, *dw, *dw_b, *g, *g_b, *temp, *res1, *res2;
-  const float *down_t, *down_b, *eda, *rnorm, *fc1_t, *fc1_b, *fc2_t, *fc2_b, *out_t, *rbias;
+  const float *rdown, *down_b, *eda, *rnorm, *fc1_t, *fc1_b, *fc2_t, *fc2_b, *out_t, *rbias;
   QLinear qkv, o, gate_up[NE], down[NE];
 };
 
@@ -31,13 +31,15 @@ void embed_rows(const RowMeta* m, int M, const int8_t* Eq, const float* Es, cons
                 cudaStream_t st);
 // out[i] = rmsnorm(h[map ? map[i] : i]) * w, fp16
 void rmsnorm_rows(const float* h, const int* map, int M, const float* w, float eps, half* out, cudaStream_t st);
-// C: [128][QKV] qkv projection; state: [2][QKV] of this layer; writes Q [M][NQ*HDZ], K/V cache rows, and keeps C's rows in xq
-void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, float theta, half* Q, half* Kc, half* Vc,
+// C: [128][QKV] qkv projection; state: [2][QKV] of this layer; writes Q [M][NQ*HDZ], K/V cache rows, and keeps C's rows in xq.
+// rope: [position][ROT / 2] {cos, sin}
+void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, const float2* rope, half* Q, half* Kc, half* Vc,
          int cap, float* xq, cudaStream_t st);
 void attention_zaya(const half* Q, const half* Kc, const half* Vc, int cap, const RowMeta* m, int M, half* O, cudaStream_t st);
 // h = (y + hb) * hs + (h + rb) * rs, rs4 = [hb, hs, rb, rs]
 void residual_scale(float* h, const float* y, const float* rs4, int M, cudaStream_t st);
-// router of one layer on x (post-attention norm output); rs: router state [M][RH] in/out; writes expert (-1 = skip) and prob
+// router of one layer on x (post-attention norm output); rs: router state [M][RH] in/out (EDA), replaced by this layer's
+// down projection (+ EDA); writes expert (-1 = skip) and prob
 void router(const half* x, int M, const LayerW& w, bool eda, float* rs, int* expert, float* prob, float eps, cudaStream_t st);
 // MoE combine: U[r] = Ue[expert r][r]; h = residual scale of (prob * Ce[expert r][r]); expert -1 (skip) gives 0
 void select_rows(const half* Ue, const int* expert, int M, half* U, cudaStream_t st);
@@ -46,8 +48,18 @@ void moe_residual(float* h, const float* Ce, const int* expert, const float* pro
 void commit_state(float* state, const float* xq, int L, int src0, int src1, cudaStream_t st);
 void argmax_rows(const float* logits, int V, int M, int* out, cudaStream_t st);
 // one draft step: z = base[row] + w1[prev] @ w2, key = max over v of (z, lowest v); prev = prev_tok, or the result of keys[step-1]
-void draft_step(const float* base, int V, const half* w1, const half* w2, int prev_tok, unsigned long long* keys, int step,
-                cudaStream_t st);
+// toks: sampled drafts (prev = toks[step - 1] instead of the argmax key); z_out: the logits times zscale (calibrated draft logits)
+void draft_step(const float* base, int V, const half* w1, const int8_t* w2q, const float* w2s, int prev_tok, unsigned long long* keys, int step,
+                cudaStream_t st, const int* toks = nullptr, float* z_out = nullptr, float zscale = 1.f);
+// sampling (temperature > 0): uniforms come from the host RNG, one per row
+struct Uniforms {
+  float u[32];
+};
+void softmax_topp(const float* logits, int V, int M, float temperature, float top_p, float* probs, cudaStream_t st);
+void sample_rows(const float* w, int V, int M, const Uniforms& u, int* out, cudaStream_t st);
+// r[i] = sum_x max(c[i] Mb[i](x) - Ms[i](x), 0) for rows i < n; res (n = 1): that residual row itself
+void residual_mass(const float* Mb, const float* Ms, int V, int n, const Uniforms& c, float* r, float* res, cudaStream_t st);
+void pick(const float* rows, int V, const int* toks, int n, float* out, cudaStream_t st);  // out[i] = rows[i][toks[i]]
 struct Cfg {
   int max_new = 2048;
   float temperature = 0.f, top_p = 1.f;  // temperature 0: greedy
@@ -85,15 +97,19 @@ class Engine {
   QLinear head_, dout_;
   const int8_t* eq_ = nullptr;
   const float *es_ = nullptr, *in_scale_ = nullptr, *in_bias_ = nullptr, *final_norm_ = nullptr;
-  const half *w1_ = nullptr, *w2_ = nullptr;
+  const half* w1_ = nullptr;
+  const int8_t* w2q_ = nullptr;
+  const float* w2s_ = nullptr;
+  float2* rope_ = nullptr;
   cudaStream_t st_ = nullptr;
   // device buffers
   RowMeta* meta_ = nullptr;
   int* map_ = nullptr;
   float *h_ = nullptr, *C_ = nullptr, *state_ = nullptr, *xq_ = nullptr, *rs_ = nullptr, *prob_ = nullptr;
-  float *logits_ = nullptr, *dlogits_ = nullptr, *Ce_ = nullptr;
+  float *logits_ = nullptr, *dlogits_ = nullptr, *Ce_ = nullptr, *probs_ = nullptr, *dz_ = nullptr, *dprobs_ = nullptr, *tmp_ = nullptr,
+        *small_ = nullptr;
   half *x_ = nullptr, *X_ = nullptr, *U_ = nullptr, *Ue_ = nullptr, *Q_ = nullptr, *O_ = nullptr, *Kc_ = nullptr, *Vc_ = nullptr;
-  int *expert_ = nullptr, *amax_ = nullptr;
+  int *expert_ = nullptr, *amax_ = nullptr, *dtok_ = nullptr;
   unsigned long long* keys_ = nullptr;
   OrbitScratch ob_{};
   RowMeta* hmeta_ = nullptr;  // pinned

@@ -51,6 +51,7 @@ def main():
     ap.add_argument("--ctx", type=int, default=4096)
     ap.add_argument("--n", type=int, default=0, help="first n items only")
     ap.add_argument("--limit-s", type=float, default=0, help="stop feeding new prompts after this many seconds")
+    ap.add_argument("--dump-ids", help="write the prompts' token ids (one line each) to this file and exit")
     ap.add_argument("--summarize", nargs="*")
     args = ap.parse_args()
     if args.summarize is not None:
@@ -63,6 +64,17 @@ def main():
     items = load(200) if args.task == "gsm8k" else load(164, 1)
     if args.n:
         items = items[: args.n]
+    think = {"off": False, "on": True, "hybrid": "hybrid"}[args.think]
+
+    def encode(it):
+        ids = tok.apply_chat_template(it["messages"], add_generation_prompt=True, enable_thinking=think, tokenize=True)
+        return list(ids["input_ids"] if hasattr(ids, "keys") else ids)
+
+    if args.dump_ids:
+        with open(args.dump_ids, "w") as f:
+            for it in items:
+                f.write(" ".join(map(str, encode(it))) + "\n")
+        return
     done = set()
     if os.path.exists(args.out):
         done = {json.loads(l)["id"] for l in open(args.out)}
@@ -70,7 +82,6 @@ def main():
     if not todo:
         print("nothing to do")
         return summarize([args.out])
-    think = {"off": False, "on": True, "hybrid": "hybrid"}[args.think]
     cmd = [args.bin, args.engine, "--max-new", str(args.max_new), "--ctx", str(args.ctx)] + (["--ar"] if args.ar else [])
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     t0 = time.time()
@@ -78,8 +89,7 @@ def main():
         for it in todo:
             if args.limit_s and time.time() - t0 > args.limit_s:
                 break
-            ids = tok.apply_chat_template(it["messages"], add_generation_prompt=True, enable_thinking=think, tokenize=True)
-            ids = ids["input_ids"] if isinstance(ids, dict) or hasattr(ids, "keys") else ids
+            ids = encode(it)
             p.stdin.write(" ".join(map(str, ids)) + "\n")
             p.stdin.flush()
             line = p.stdout.readline()

@@ -6,10 +6,12 @@ Same file format and packers as tools/convert.py (FLUNGENG v1, config.model = "z
   layers.L.o         Orbit W4A4, K 1024
   layers.L.eE.gate_up Orbit W4A4 with gate and up rows paired per 32 for the GLU epilogue, K 2048
   layers.L.eE.down   Orbit W4A4, K 2048
-  router, convolutions, norms, residual scales: fp32 (router matrices transposed, [K, N])
+  router, convolutions, norms, residual scales: fp32 (fc1, fc2, out_proj transposed, [K, N])
   embed              int8 per row (absmax / 127) + fp32 row scales
-  head (tied)        int8 asymmetric RTN, groups of 128 along K (gemm.cu)
-  draft.out          the draft heads' own output layer, int8 like the head; draft.w1 [V, 256], draft.w2 [256, V] fp16
+  head (tied)        int8 asymmetric RTN, groups of 128 along K (gemm.cu), or Orbit W4A4 (--head orbit)
+  draft.out          the draft heads' own output layer, Orbit W4A4 (--draft-head rtn8: int8 like the head); it only changes
+                     which tokens are drafted, never the output; draft.w1 [V, 256] fp16, draft.w2q [256, V] int8
+                     with one scale per vocab column (draft.w2s)
 Usage: python tools/convert_zaya.py MODEL_DIR OUT.eng [--orbit-attn 4|8] [--orbit-experts 4|8] [--twice down] [--layers N]
 """
 from __future__ import annotations
@@ -75,6 +77,8 @@ def main():
     ap.add_argument("--orbit-attn", type=int, default=4, choices=[4, 8], help="activation bits of qkv and o")
     ap.add_argument("--orbit-experts", type=int, default=4, choices=[4, 8], help="activation bits of the expert linears")
     ap.add_argument("--twice", default="", help="linears with a second rotation round: any of qkv,o,gate_up,down")
+    ap.add_argument("--head", default="rtn8", choices=["rtn8", "orbit"], help="the tied output head")
+    ap.add_argument("--draft-head", default="orbit", choices=["rtn8", "orbit"], help="the draft heads' output layer")
     ap.add_argument("--layers", type=int, default=None, help="debug: only this many layers")
     args = ap.parse_args()
     torch.set_num_threads(int(os.environ.get("CONVERT_THREADS", os.cpu_count() or 8)))
@@ -130,7 +134,7 @@ def main():
         add(p + "temp", "f32", [nkv])
         add(p + "res1", "f32", [4, d])
         add(p + "res2", "f32", [4, d])
-        add(p + "router.down_t", "f32", [d, R])
+        add(p + "router.down", "f32", [R, d])
         add(p + "router.down_b", "f32", [R])
         add(p + "router.eda", "f32", [R])
         add(p + "router.norm", "f32", [R])
@@ -143,10 +147,14 @@ def main():
             add_orbit(p + f"e{e}.gate_up", 2 * F, d, args.orbit_experts, "gate_up" in twice)
             add_orbit(p + f"e{e}.down", d, F, args.orbit_experts, "down" in twice)
     add("final_norm", "f32", [d])
-    add_rtn8("head", V, d)
-    add_rtn8("draft.out", V, d)
+    for name, kind in (("head", args.head), ("draft.out", args.draft_head)):
+        if kind == "orbit":
+            add_orbit(name, V, d, 4, False)
+        else:
+            add_rtn8(name, V, d)
     add("draft.w1", "f16", [V, cfg["markov_rank"]])
-    add("draft.w2", "f16", [cfg["markov_rank"], V])
+    add("draft.w2q", "u8", [cfg["markov_rank"], V])
+    add("draft.w2s", "f32", [V])
     for k in (d, nh * hd):
         add(f"orbit.perm.{k}", "i32", [k])
         add(f"orbit.sign.{k}", "f32", [k])
@@ -175,7 +183,7 @@ def main():
     w.put("embed.q", torch.cat([torch.round(emb[i:i + 32768] / es[i:i + 32768, None]).clamp(-127, 127).to(torch.int8)
                                 for i in range(0, V, 32768)]).view(torch.uint8))
     w.put("embed.s", es)
-    put_rtn8("head", emb)
+    put_rtn8("head", emb) if args.head == "rtn8" else put_orbit("head", emb)
     del emb
     w.put("in_scale", st.get("model.input_hidden_states_scale"))
     w.put("in_bias", st.get("model.input_hidden_states_bias"))
@@ -196,7 +204,7 @@ def main():
         for n, mod in (("res1", "post_attention_residual_scale."), ("res2", "post_mlp_residual_scale.")):
             w.put(p + n, torch.stack([g(mod + x) for x in ("hidden_states_bias", "hidden_states_scale", "residual_bias", "residual_scale")]))
         r = "mlp.gate."
-        w.put(p + "router.down_t", g(r + "down_proj.weight").t().contiguous())
+        w.put(p + "router.down", g(r + "down_proj.weight"))
         w.put(p + "router.down_b", g(r + "down_proj.bias"))
         w.put(p + "router.eda", g(r + "router_states_scale") if l else torch.zeros(R))  # layer 0 has no EDA input
         w.put(p + "router.norm", g(r + "router_mlp.norm.weight"))
@@ -212,9 +220,14 @@ def main():
         del gu, dn
         print(f"layer {l} relerr qkv {errs[0]:.4f} o {errs[1]:.4f} gate_up {np.mean(errs[2::2]):.4f} down {np.mean(errs[3::2]):.4f} "
               f"[{time.time() - t0:.0f} s]", flush=True)
-    put_rtn8("draft.out", st.get("diffusion_output_layer.weight"))
+    do = st.get("diffusion_output_layer.weight")
+    put_rtn8("draft.out", do) if args.draft_head == "rtn8" else put_orbit("draft.out", do)
+    del do
     w.put("draft.w1", st.get("diffusion_markov_head.w1").half())
-    w.put("draft.w2", st.get("diffusion_markov_head.w2").half())
+    w2 = st.get("diffusion_markov_head.w2")
+    w2s = w2.abs().amax(0).clamp(min=1e-30) / 127
+    w.put("draft.w2q", torch.round(w2 / w2s).clamp(-127, 127).to(torch.int8).view(torch.uint8))
+    w.put("draft.w2s", w2s)
     for k in (d, nh * hd):
         perm, sign = O.rpbh(k)
         w.put(f"orbit.perm.{k}", perm.to(torch.int32))

@@ -52,7 +52,7 @@ __device__ __forceinline__ const float* src_row(const float* C, const float* sta
 }
 
 // CCA (modeling_zaya.py ZayaCCAProjection + ZayaQKNorm + partial rope) for one row
-__global__ void __launch_bounds__(T) cca_kernel(const float* C, const float* state, const RowMeta* m, LayerW w, float theta, half* Q,
+__global__ void __launch_bounds__(T) cca_kernel(const float* C, const float* state, const RowMeta* m, LayerW w, const float2* rope, half* Q,
                                                 half* Kc, half* Vc, int cap, float* xq) {
   __shared__ float x0[QK], o1[QK], o1p[QK], fin[QK];
   __shared__ float scl[NQ + NKV];
@@ -102,10 +102,8 @@ __global__ void __launch_bounds__(T) cca_kernel(const float* C, const float* sta
     const float* v = fin + h * HDZ;
     float out = v[d];
     if (d < ROT) {
-      const int j = d % (ROT / 2);
-      const float inv = static_cast<float>(1.0 / pow(static_cast<double>(theta), static_cast<double>(2 * j) / ROT));
-      const double ang = static_cast<double>(static_cast<float>(pos) * inv);
-      const float cs = static_cast<float>(cos(ang)), sn = static_cast<float>(sin(ang));
+      const float2 cs_sn = rope[static_cast<size_t>(pos) * (ROT / 2) + d % (ROT / 2)];
+      const float cs = cs_sn.x, sn = cs_sn.y;
       out = d < ROT / 2 ? v[d] * cs - v[d + ROT / 2] * sn : v[d] * cs + v[d - ROT / 2] * sn;
     }
     out *= scl[h];
@@ -166,15 +164,30 @@ __global__ void residual_kernel(float* h, const float* y, const float* rs4) {
 
 __device__ __forceinline__ float gelu(float x) { return 0.5f * x * (1.f + erff(x * 0.70710678118654752f)); }
 
-__global__ void __launch_bounds__(RH) router_kernel(const half* x, LayerW w, bool eda, float* rs, int* expert, float* prob, float eps) {
-  __shared__ float xs[ZD], a[RH], b[RH], red[RH / 32], lg[NE + 1];
+// rs[r][j] = down[j] . x[r] + b[j] (+ rs[r][j] * eda[j]): warp per output j, its weight row held in registers
+__global__ void __launch_bounds__(T) router_down_kernel(const half* x, int M, LayerW w, bool eda, float* rs) {
+  const int lane = threadIdx.x & 31, j = blockIdx.x * (T / 32) + (threadIdx.x >> 5);
+  float wr[ZD / 32];
+#pragma unroll
+  for (int i = 0; i < ZD / 32; i++) wr[i] = w.rdown[static_cast<size_t>(j) * ZD + i * 32 + lane];
+  for (int r = 0; r < M; r++) {
+    const half* xr = x + static_cast<size_t>(r) * ZD;
+    float s = 0.f;
+#pragma unroll
+    for (int i = 0; i < ZD / 32; i++) s += wr[i] * __half2float(xr[i * 32 + lane]);
+    s = warp_sum(s);
+    if (lane == 0) {
+      s += w.down_b[j];
+      if (eda) s += rs[r * RH + j] * w.eda[j];
+      rs[r * RH + j] = s;
+    }
+  }
+}
+
+__global__ void __launch_bounds__(RH) router_kernel(LayerW w, const float* rs, int* expert, float* prob, float eps) {
+  __shared__ float a[RH], b[RH], red[RH / 32], lg[NE + 1];
   const int r = blockIdx.x, t = threadIdx.x;
-  for (int c = t; c < ZD; c += RH) xs[c] = __half2float(x[static_cast<size_t>(r) * ZD + c]);
-  __syncthreads();
-  float acc = w.down_b[t];
-  for (int k = 0; k < ZD; k++) acc += xs[k] * w.down_t[static_cast<size_t>(k) * RH + t];
-  if (eda) acc += rs[r * RH + t] * w.eda[t];
-  rs[r * RH + t] = acc;
+  const float acc = rs[r * RH + t];
   const float inv = rsqrtf(block_sum(acc * acc, red) / RH + eps);
   a[t] = acc * inv * w.rnorm[t];
   __syncthreads();
@@ -256,19 +269,21 @@ __global__ void __launch_bounds__(1024) argmax_kernel(const float* logits, int V
   }
 }
 
-__global__ void __launch_bounds__(T) draft_kernel(const float* base, int V, const half* w1, const half* w2, int prev_tok,
-                                                  unsigned long long* keys, int step) {
+__global__ void __launch_bounds__(T) draft_kernel(const float* base, int V, const half* w1, const int8_t* w2q, const float* w2s, int prev_tok,
+                                                  unsigned long long* keys, int step, const int* toks, float* z_out, float zscale) {
   __shared__ float p[RH];
   __shared__ unsigned long long red[T / 32];
-  const int prev = step == 0 ? prev_tok : static_cast<int>(0xffffffffu - static_cast<uint32_t>(keys[step - 1]));
+  const int prev = step == 0 ? prev_tok : toks ? toks[step - 1] : static_cast<int>(0xffffffffu - static_cast<uint32_t>(keys[step - 1]));
   p[threadIdx.x] = __half2float(w1[static_cast<size_t>(prev) * RH + threadIdx.x]);
   __syncthreads();
   const int v = blockIdx.x * T + threadIdx.x;
   unsigned long long k = 0;
   if (v < V) {
-    float z = base[v];
-    for (int i = 0; i < RH; i++) z += p[i] * __half2float(w2[static_cast<size_t>(i) * V + v]);
+    float m = 0.f;
+    for (int i = 0; i < RH; i++) m += p[i] * static_cast<float>(w2q[static_cast<size_t>(i) * V + v]);
+    const float z = base[v] + m * w2s[v];
     k = max_key(z, v);
+    if (z_out) z_out[v] = z * zscale;
   }
   k = warp_max_u64(k);
   if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = k;
@@ -278,6 +293,101 @@ __global__ void __launch_bounds__(T) draft_kernel(const float* base, int V, cons
     k = red[0] > k ? red[0] : k;
     atomicMax(keys + step, k);
   }
+}
+
+constexpr int ST = 1024;  // sampling kernels: one block of ST threads per row
+
+__device__ float block_reduce(float v, float* red, bool mx) {
+  for (int o = 16; o; o >>= 1) {
+    const float w = __shfl_xor_sync(0xffffffffu, v, o);
+    v = mx ? fmaxf(v, w) : v + w;
+  }
+  __syncthreads();
+  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+  __syncthreads();
+  float t = red[0];
+  for (int i = 1; i < ST / 32; i++) t = mx ? fmaxf(t, red[i]) : t + red[i];
+  return t;
+}
+
+// probs[r] = softmax(logits[r] * inv_t), restricted to the smallest top set of mass >= top_p (threshold by bisection) and renormalized
+__global__ void __launch_bounds__(ST) softmax_topp_kernel(const float* logits, int V, float inv_t, float top_p, float* probs) {
+  __shared__ float red[ST / 32];
+  const float* z = logits + static_cast<size_t>(blockIdx.x) * V;
+  float* p = probs + static_cast<size_t>(blockIdx.x) * V;
+  float m = -INFINITY;
+  for (int v = threadIdx.x; v < V; v += ST) m = fmaxf(m, z[v]);
+  m = block_reduce(m, red, true);
+  float sum = 0.f;
+  for (int v = threadIdx.x; v < V; v += ST) {
+    const float e = expf((z[v] - m) * inv_t);
+    p[v] = e, sum += e;
+  }
+  sum = block_reduce(sum, red, false);
+  float tau = 0.f, mass = sum;
+  if (top_p < 1.f) {  // largest tau with mass(p >= tau) >= top_p * sum; the max entry is exp(0) = 1
+    float lo = 0.f, hi = 1.f;
+    for (int it = 0; it < 32; it++) {
+      const float mid = 0.5f * (lo + hi);
+      float s2 = 0.f;
+      for (int v = threadIdx.x; v < V; v += ST) s2 += p[v] >= mid ? p[v] : 0.f;
+      s2 = block_reduce(s2, red, false);
+      if (s2 >= top_p * sum) lo = mid, mass = s2;
+      else hi = mid;
+    }
+    tau = lo;
+    if (tau == 0.f) mass = sum;
+  }
+  const float inv = 1.f / mass;
+  for (int v = threadIdx.x; v < V; v += ST) p[v] = p[v] >= tau ? p[v] * inv : 0.f;
+}
+
+// out[r] = the token where the running sum of w[r] (unnormalized weights >= 0) first exceeds u[r] * total
+__global__ void __launch_bounds__(ST) sample_kernel(const float* w, int V, Uniforms u, int* out) {
+  __shared__ float part[ST], red[ST / 32];
+  const float* x = w + static_cast<size_t>(blockIdx.x) * V;
+  const int per = (V + ST - 1) / ST, v0 = threadIdx.x * per, v1 = min(V, v0 + per);
+  float s = 0.f;
+  for (int v = v0; v < v1; v++) s += x[v];
+  part[threadIdx.x] = s;
+  const float total = block_reduce(s, red, false);
+  if (threadIdx.x == 0) {
+    float target = u.u[blockIdx.x] * total, acc = 0.f;
+    int c = 0;
+    while (c < ST - 1 && acc + part[c] <= target) acc += part[c++];
+    int v = c * per, last = -1;
+    const int e = min(V, v + per);
+    for (; v < e; v++) {
+      if (x[v] > 0.f) last = v;
+      acc += x[v];
+      if (acc > target && x[v] > 0.f) break;
+    }
+    if (v >= e) v = last;  // rounding: the last positive weight of the chunk
+    if (v < 0) {           // nothing positive in that chunk (rounding at a chunk edge): last positive anywhere
+      for (v = V - 1; v > 0 && !(x[v] > 0.f); v--) {
+      }
+    }
+    out[blockIdx.x] = v;
+  }
+}
+
+// block verification masses: r[i] = sum_x max(c[i] * Mb[i](x) - Ms[i](x), 0) (block i); with res, row res = that residual for i = 0
+__global__ void __launch_bounds__(ST) residual_kernel(const float* Mb, const float* Ms, int V, Uniforms c, float* r, float* res) {
+  __shared__ float red[ST / 32];
+  const float *b = Mb + static_cast<size_t>(blockIdx.x) * V, *s = Ms + static_cast<size_t>(blockIdx.x) * V;
+  float acc = 0.f;
+  for (int v = threadIdx.x; v < V; v += ST) {
+    const float d = fmaxf(c.u[blockIdx.x] * b[v] - s[v], 0.f);
+    acc += d;
+    if (res) res[v] = d;
+  }
+  acc = block_reduce(acc, red, false);
+  if (threadIdx.x == 0 && r) r[blockIdx.x] = acc;
+}
+
+__global__ void pick_kernel(const float* rows, int V, const int* toks, int n, float* out) {
+  const int i = threadIdx.x;
+  if (i < n) out[i] = rows[static_cast<size_t>(i) * V + toks[i]];
 }
 
 }  // namespace
@@ -291,9 +401,9 @@ void rmsnorm_rows(const float* h, const int* map, int M, const float* w, float e
   rmsnorm_kernel<<<M, T, 0, st>>>(h, map, w, eps, out);
   CK(cudaGetLastError());
 }
-void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, float theta, half* Q, half* Kc, half* Vc,
+void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, const float2* rope, half* Q, half* Kc, half* Vc,
          int cap, float* xq, cudaStream_t st) {
-  cca_kernel<<<M, T, 0, st>>>(C, state, m, w, theta, Q, Kc, Vc, cap, xq);
+  cca_kernel<<<M, T, 0, st>>>(C, state, m, w, rope, Q, Kc, Vc, cap, xq);
   CK(cudaGetLastError());
 }
 void attention_zaya(const half* Q, const half* Kc, const half* Vc, int cap, const RowMeta* m, int M, half* O, cudaStream_t st) {
@@ -305,7 +415,9 @@ void residual_scale(float* h, const float* y, const float* rs4, int M, cudaStrea
   CK(cudaGetLastError());
 }
 void router(const half* x, int M, const LayerW& w, bool eda, float* rs, int* expert, float* prob, float eps, cudaStream_t st) {
-  router_kernel<<<M, RH, 0, st>>>(x, w, eda, rs, expert, prob, eps);
+  router_down_kernel<<<RH / (T / 32), T, 0, st>>>(x, M, w, eda, rs);
+  CK(cudaGetLastError());
+  router_kernel<<<M, RH, 0, st>>>(w, rs, expert, prob, eps);
   CK(cudaGetLastError());
 }
 void select_rows(const half* Ue, const int* expert, int M, half* U, cudaStream_t st) {
@@ -324,10 +436,29 @@ void argmax_rows(const float* logits, int V, int M, int* out, cudaStream_t st) {
   argmax_kernel<<<M, 1024, 0, st>>>(logits, V, out);
   CK(cudaGetLastError());
 }
-void draft_step(const float* base, int V, const half* w1, const half* w2, int prev_tok, unsigned long long* keys, int step,
-                cudaStream_t st) {
-  draft_kernel<<<(V + T - 1) / T, T, 0, st>>>(base, V, w1, w2, prev_tok, keys, step);
+void draft_step(const float* base, int V, const half* w1, const int8_t* w2q, const float* w2s, int prev_tok, unsigned long long* keys,
+                int step, cudaStream_t st, const int* toks, float* z_out, float zscale) {
+  draft_kernel<<<(V + T - 1) / T, T, 0, st>>>(base, V, w1, w2q, w2s, prev_tok, keys, step, toks, z_out, zscale);
   CK(cudaGetLastError());
 }
 
+}  // namespace zaya
+
+namespace zaya {
+void softmax_topp(const float* logits, int V, int M, float temperature, float top_p, float* probs, cudaStream_t st) {
+  softmax_topp_kernel<<<M, ST, 0, st>>>(logits, V, 1.f / temperature, top_p, probs);
+  CK(cudaGetLastError());
+}
+void sample_rows(const float* w, int V, int M, const Uniforms& u, int* out, cudaStream_t st) {
+  sample_kernel<<<M, ST, 0, st>>>(w, V, u, out);
+  CK(cudaGetLastError());
+}
+void residual_mass(const float* Mb, const float* Ms, int V, int n, const Uniforms& c, float* r, float* res, cudaStream_t st) {
+  residual_kernel<<<n, ST, 0, st>>>(Mb, Ms, V, c, r, res);
+  CK(cudaGetLastError());
+}
+void pick(const float* rows, int V, const int* toks, int n, float* out, cudaStream_t st) {
+  pick_kernel<<<1, 32, 0, st>>>(rows, V, toks, n, out);
+  CK(cudaGetLastError());
+}
 }  // namespace zaya
