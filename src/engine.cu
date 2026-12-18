@@ -42,7 +42,7 @@ namespace {
 
 constexpr int SPLIT_QKV = 2, SPLIT_PROJ = 4, SPLIT_MLP0 = 1, SPLIT_MLP2 = 5, SPLIT_SCP = 4;
 constexpr int SPLIT4_QKV = 1, SPLIT4_PROJ = 2, SPLIT4_MLP2 = 2;  // W4A4
-constexpr int SPLITO_QKV = 1, SPLITO_PROJ = 2, SPLITO_MLP2 = 2;  // OrbitQuant
+constexpr int SPLITO_QKV = 1, SPLITO_PROJ = 2, SPLITO_MLP2 = 3;  // OrbitQuant
 constexpr int NUCLEUS_CAP = 16384;
 constexpr int ROPE_MAX = 16384 + 2 * BLK;
 
