@@ -9,6 +9,7 @@
 // abits 8 (int8 x int8 mma): the 4-bit weight code indexes a 16-entry int8 codebook (the paper's Lloyd-Max levels for N(0, 1),
 //   scaled to int8; a byte permute per 4 codes), activations a in [-127, 127] with sx = absmax / 127:  y = sx sw sum_k a lut[u].
 // Token scales: step > 0 is the paper's fixed grid, sx = rms * step; step = 0 is absmax (sx = max |x'| / 7.5 for int4).
+#include <cstdlib>
 #include <stdexcept>
 #include "common.h"
 #include "mma.cuh"
@@ -71,6 +72,42 @@ __device__ __forceinline__ float block_max(float v, float* red) {
 
 constexpr int R2 = 38;  // second-round gather: K <= 38 * 256 = 9728
 
+// int codes of the transformed row s (values 1/hs too large) with token scale sx, in the A-fragment order of the GEMM below
+template <int AB>
+__device__ __forceinline__ void pack_row(const float* s, int K, float sx, float hs, int r, uint32_t* __restrict__ a,
+                                         float2* __restrict__ X, float* red) {
+  const float inv = sx > 0.f ? hs / sx : 0.f;
+  const int mf = r >> 4, rr = r & 15;
+  int sum = 0;
+  for (int c = threadIdx.x; c < K / 8; c += PT) {  // 8 consecutive k
+    const int g = c >> 3, w = c & 7;
+    if (AB == 4) {  // one word, lowest k in the lowest nibble, in the m16n8k64 A-fragment order of gemm_a4.cu
+      uint32_t word = 0;
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        const int q = max(-8, min(7, __float2int_rd(s[c * 8 + i] * inv)));
+        sum += q, word |= static_cast<uint32_t>(q & 15) << (4 * i);
+      }
+      a[((g * MF + mf) * 32 + (rr & 7) * 4 + (w & 3)) * 4 + (w >> 2) * 2 + (rr >> 3)] = word;
+    } else {  // two words (k + 0..3, k + 4..7) of the m16n8k32 A fragments that pair with the 4-bit weight packing: [K/64][MF][2][32][4]
+      uint32_t word[2] = {0, 0};
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        const int q = max(-127, min(127, __float2int_rn(s[c * 8 + i] * inv)));
+        word[i >> 2] |= static_cast<uint32_t>(q & 255) << (8 * (i & 3));
+      }
+      uint32_t* p = a + ((((g * MF + mf) * 2 + (w >> 2)) * 32 + (rr & 7) * 4 + (w & 3)) * 4) + (rr >> 3);
+      p[0] = word[0], p[2] = word[1];
+    }
+  }
+  if (AB == 4) {
+    const float tot = block_sum(static_cast<float>(sum), red);  // |sum| <= 8 K: exact in fp32
+    if (threadIdx.x == 0) X[r] = make_float2(sx, -7.5f * tot);
+  } else if (threadIdx.x == 0) {
+    X[r] = make_float2(sx, 0.f);
+  }
+}
+
 template <int AB, class Src>
 __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __restrict__ perm, const float* __restrict__ sign,
                                                        const int* __restrict__ perm2, const float* __restrict__ sign2, int K, int hlog,
@@ -121,36 +158,80 @@ __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __re
     for (int i = threadIdx.x; i < K; i += PT) m = fmaxf(m, fabsf(s[i]));
     sx = block_max(m, red) * hs / (AB == 4 ? 7.5f : 127.f);
   }
-  const float inv = sx > 0.f ? hs / sx : 0.f;
-  const int mf = r >> 4, rr = r & 15;
-  int sum = 0;
-  for (int c = threadIdx.x; c < K / 8; c += PT) {  // 8 consecutive k
-    const int g = c >> 3, w = c & 7;
-    if (AB == 4) {  // one word, lowest k in the lowest nibble, in the m16n8k64 A-fragment order of gemm_a4.cu
-      uint32_t word = 0;
+  pack_row<AB>(s, K, sx, hs, r, a, X, red);
+}
+
+// The same transform with the butterflies in registers (same pairs, same order, so the same values): warp w takes the
+// Hadamard blocks w, w + 8, ..., lane l holds E = h / 32 consecutive values of a block; strides below E in registers, the
+// rest by warp shuffles. No barrier per stage. Shared memory only for the second round's gather and for packing.
+template <int E>
+__device__ __forceinline__ void fwht_reg(float (&v)[E], int lane) {
 #pragma unroll
-      for (int i = 0; i < 8; i++) {
-        const int q = max(-8, min(7, __float2int_rd(s[c * 8 + i] * inv)));
-        sum += q, word |= static_cast<uint32_t>(q & 15) << (4 * i);
-      }
-      a[((g * MF + mf) * 32 + (rr & 7) * 4 + (w & 3)) * 4 + (w >> 2) * 2 + (rr >> 3)] = word;
-    } else {  // two words (k + 0..3, k + 4..7) of the m16n8k32 A fragments that pair with the 4-bit weight packing: [K/64][MF][2][32][4]
-      uint32_t word[2] = {0, 0};
+  for (int st = 1; st < E; st <<= 1)
 #pragma unroll
-      for (int i = 0; i < 8; i++) {
-        const int q = max(-127, min(127, __float2int_rn(s[c * 8 + i] * inv)));
-        word[i >> 2] |= static_cast<uint32_t>(q & 255) << (8 * (i & 3));
+    for (int i = 0; i < E; i++)
+      if (!(i & st)) {
+        const float x = v[i], y = v[i + st];
+        v[i] = x + y, v[i + st] = x - y;
       }
-      uint32_t* p = a + ((((g * MF + mf) * 2 + (w >> 2)) * 32 + (rr & 7) * 4 + (w & 3)) * 4) + (rr >> 3);
-      p[0] = word[0], p[2] = word[1];
+#pragma unroll
+  for (int m = 1; m < 32; m <<= 1) {
+    const bool hi = lane & m;
+#pragma unroll
+    for (int i = 0; i < E; i++) {
+      const float o = __shfl_xor_sync(0xffffffffu, v[i], m);
+      v[i] = hi ? o - v[i] : v[i] + o;
     }
   }
-  if (AB == 4) {
-    const float tot = block_sum(static_cast<float>(sum), red);  // |sum| <= 8 K: exact in fp32
-    if (threadIdx.x == 0) X[r] = make_float2(sx, -7.5f * tot);
-  } else if (threadIdx.x == 0) {
-    X[r] = make_float2(sx, 0.f);
+}
+
+template <int AB, int E, class Src>
+__global__ void __launch_bounds__(PT) orbit_prep_reg_kernel(Src src, const int* __restrict__ perm, const float* __restrict__ sign,
+                                                           const int* __restrict__ perm2, const float* __restrict__ sign2, int K,
+                                                           float step, uint32_t* __restrict__ a, float2* __restrict__ X) {
+  constexpr int H = 32 * E, NW = PT / 32, MB = E == 4 ? 10 : 1;  // MB: blocks per warp in the second round (75 / 8, 7 / 8)
+  extern __shared__ float s[];
+  __shared__ float red[NW];
+  const int r = blockIdx.x, lane = threadIdx.x & 31, warp = threadIdx.x >> 5, NB = K / H;
+  float ss = 0.f, mx = 0.f;
+  for (int b = warp; b < NB; b += NW) {
+    float v[E];
+    const int i0 = b * H + lane * E;
+#pragma unroll
+    for (int e = 0; e < E; e++) {
+      v[e] = src.load(r, perm ? perm[i0 + e] : i0 + e) * sign[i0 + e];
+      ss += v[e] * v[e];
+    }
+    fwht_reg<E>(v, lane);
+#pragma unroll
+    for (int e = 0; e < E; e++) s[i0 + e] = v[e], mx = fmaxf(mx, fabsf(v[e]));
   }
+  float hs = rsqrtf(static_cast<float>(H));
+  if (perm2) {
+    float v[MB][E];
+    __syncthreads();
+#pragma unroll
+    for (int j = 0; j < MB; j++) {
+      const int i0 = (warp + j * NW) * H + lane * E;
+      if (warp + j * NW < NB)
+#pragma unroll
+        for (int e = 0; e < E; e++) v[j][e] = s[perm2[i0 + e]] * sign2[i0 + e];
+    }
+    __syncthreads();
+    mx = 0.f;
+#pragma unroll
+    for (int j = 0; j < MB; j++) {
+      const int i0 = (warp + j * NW) * H + lane * E;
+      if (warp + j * NW < NB) {
+        fwht_reg<E>(v[j], lane);
+#pragma unroll
+        for (int e = 0; e < E; e++) s[i0 + e] = v[j][e], mx = fmaxf(mx, fabsf(v[j][e]));
+      }
+    }
+    hs *= hs;
+  }
+  const float sx = step > 0.f ? sqrtf(block_sum(ss, red) / K) * step : block_max(mx, red) * hs / (AB == 4 ? 7.5f : 127.f);
+  pack_row<AB>(s, K, sx, hs, r, a, X, red);
 }
 
 // prmt in its default mode: bit 3 of a selector nibble replicates the sign of the selected byte (__byte_perm drops that bit)
@@ -264,7 +345,14 @@ __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
 template <int AB, bool GLU, class Src>
 void run_ab(Src src, const QLinear& W, const OrbitScratch& b, void* C, int splits, cudaStream_t st) {
   if (W.perm2 && W.K > R2 * PT) throw std::runtime_error("orbit: K too large for the second rotation round");
-  orbit_prep_kernel<AB><<<BLK, PT, W.K * sizeof(float), st>>>(src, W.perm, W.sign, W.perm2, W.sign2, W.K, W.hlog, W.step, b.a, b.x);
+  static const bool smem = getenv("FLUNG_ORBIT_SMEM_PREP") != nullptr;  // the older shared-memory transform (A/B timing)
+  const size_t sm = W.K * sizeof(float);
+  if (!smem && W.hlog == 9 && W.K <= 8 * 512)
+    orbit_prep_reg_kernel<AB, 16><<<BLK, PT, sm, st>>>(src, W.perm, W.sign, W.perm2, W.sign2, W.K, W.step, b.a, b.x);
+  else if (!smem && W.hlog == 7 && W.K <= 80 * 128)
+    orbit_prep_reg_kernel<AB, 4><<<BLK, PT, sm, st>>>(src, W.perm, W.sign, W.perm2, W.sign2, W.K, W.step, b.a, b.x);
+  else
+    orbit_prep_kernel<AB><<<BLK, PT, sm, st>>>(src, W.perm, W.sign, W.perm2, W.sign2, W.K, W.hlog, W.step, b.a, b.x);
   CK(cudaGetLastError());
   const int per = (W.K / 128 + splits - 1) / splits * 2;  // groups per split, even
   orbit_gemm_kernel<AB, GLU><<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
