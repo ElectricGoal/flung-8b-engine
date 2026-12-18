@@ -42,22 +42,39 @@ def fwht(x: torch.Tensor) -> torch.Tensor:
     return y.reshape(x.shape) * (1.0 / math.sqrt(h))
 
 
-def rotate(x: torch.Tensor, perm=None, sign=None, h: int | None = None) -> torch.Tensor:
-    """x Pi^T over the last dim (rows of W, or tokens). perm=None: block-RHT without the permutation (ablation)."""
+@lru_cache(maxsize=None)
+def mix(d: int, seed: int = 0) -> torch.Tensor:
+    """Not in the paper: a random orthogonal Q [d/h, d/h] that mixes the d/h Hadamard blocks (Pi' = (Q kron I_h) Pi), so an
+    outlier channel spreads over all d coordinates instead of the h of its block. d/h = 7 for 3584, 75 for 9600."""
+    g = torch.Generator().manual_seed(1_000_033 * seed + d)
+    nb = d // block_size(d)
+    q, r = torch.linalg.qr(torch.randn(nb, nb, generator=g, dtype=torch.float64))
+    return (q * torch.sign(torch.diagonal(r))).float()
+
+
+def rotate(x: torch.Tensor, perm=None, sign=None, h: int | None = None, q: torch.Tensor | None = None) -> torch.Tensor:
+    """x Pi^T over the last dim (rows of W, or tokens). perm=None: block-RHT without the permutation (ablation).
+    q: the cross-block mixing of mix(d), applied after the per-block Hadamard."""
     d = x.shape[-1]
     h = h or block_size(d)
     if sign is None:
         perm, sign = rpbh(d)
     y = (x[..., perm.to(x.device)] if perm is not None else x) * sign.to(x.device, x.dtype)
-    return fwht(y.reshape(*x.shape[:-1], d // h, h)).reshape(x.shape)
+    y = fwht(y.reshape(*x.shape[:-1], d // h, h))
+    if q is not None:
+        y = torch.einsum("ib,...bj->...ij", q.to(y.device, y.dtype), y)
+    return y.reshape(x.shape)
 
 
-def unrotate(y: torch.Tensor, perm=None, sign=None, h: int | None = None) -> torch.Tensor:
+def unrotate(y: torch.Tensor, perm=None, sign=None, h: int | None = None, q: torch.Tensor | None = None) -> torch.Tensor:
     d = y.shape[-1]
     h = h or block_size(d)
     if sign is None:
         perm, sign = rpbh(d)
-    z = fwht(y.reshape(*y.shape[:-1], d // h, h)).reshape(y.shape) * sign.to(y.device, y.dtype)
+    y = y.reshape(*y.shape[:-1], d // h, h)
+    if q is not None:
+        y = torch.einsum("bi,...bj->...ij", q.to(y.device, y.dtype), y)
+    z = fwht(y).reshape(*y.shape[:-2], d) * sign.to(y.device, y.dtype)
     if perm is None:
         return z
     out = torch.empty_like(z)
@@ -170,6 +187,9 @@ def self_test():
         assert torch.allclose(rotate(x).norm(dim=-1), x.norm(dim=-1), rtol=1e-5), d
         w = torch.randn(7, d)
         assert torch.allclose(rotate(x) @ rotate(w).T, x @ w.T, rtol=1e-4, atol=1e-3), d
+        p, sg = rpbh(d)
+        assert torch.allclose(unrotate(rotate(x, p, sg, q=mix(d)), p, sg, q=mix(d)), x, atol=1e-5), d
+        assert torch.allclose(rotate(x, p, sg, q=mix(d)) @ rotate(w, p, sg, q=mix(d)).T, x @ w.T, rtol=1e-4, atol=1e-3), d
     lm = lloyd_max(4)
     assert abs(float(lm[-1]) - 2.7326) < 1e-3 and abs(float(lm[8]) - 0.1284) < 1e-3, lm
     assert abs(_mse(lm) - 0.009497) < 2e-5, _mse(lm)

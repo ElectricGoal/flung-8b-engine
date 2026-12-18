@@ -57,10 +57,10 @@ def block_inputs(st, i, h, c, pos, past=None):
     return {"attn.qkv": x1, "attn.proj": o, "mlp.0": x2, "mlp.2": u}, (k, v)
 
 
-def stats(x, perm=True):
+def stats(x, perm=True, mix=False):
     d = x.shape[-1]
     p, s = O.rpbh(d)
-    xr = O.rotate(x, p if perm else None, s)
+    xr = O.rotate(x, p if perm else None, s, q=O.mix(d) if mix else None)
     z = xr * math.sqrt(d) / xr.norm(dim=-1, keepdim=True).clamp(min=1e-30)
     m2, m4 = z.pow(2).mean(), z.pow(4).mean()
     rel = lambda q: float((q - xr).norm() / xr.norm())
@@ -90,8 +90,8 @@ def main():
         xd, _ = block_inputs(st, i, hd[key].float(), c_den, pos_d, kv)
         for name in xp:
             x = torch.cat([xp[name], xd[name]])
-            for tag, perm in (("rpbh", True), ("noperm", False)):
-                r = stats(x, perm)
+            for tag, perm, mix in (("rpbh", True, False), ("noperm", False, False), ("mix", True, True)):
+                r = stats(x, perm, mix)
                 acc.setdefault((name, tag), []).append(r)
                 if tag == "rpbh":
                     print(f"L{i:02d} {name:9s} " + " ".join(f"{k} {v:.4f}" for k, v in r.items()), flush=True)
