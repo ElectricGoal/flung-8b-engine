@@ -122,11 +122,33 @@ def uniform_step(bits: int) -> float:
 
 
 # ---------------------------------------------------------------- fake quantizers (rows = last dim)
-def quant_rows(v: torch.Tensor, bits: int, grid: str, step: float | None = None) -> torch.Tensor:
-    """Quantize-dequantize every row of v (already rotated) with one scale per row. fp32 math."""
+def mse_step(v: torch.Tensor, bits: int, mults=torch.linspace(0.7, 1.5, 33)) -> torch.Tensor:
+    """Per row: the midrise step (in units of the row's rms) with the least squared error on the row itself. Data-free for
+    weights (it looks only at the weight row). [rows, 1]"""
+    d, half = v.shape[-1], 1 << (bits - 1)
+    rms = v.norm(dim=-1, keepdim=True).clamp(min=1e-30) / math.sqrt(d)
+    best, err = None, None
+    for m in mults.tolist():
+        s = rms * uniform_step(bits) * m
+        e = (((v / s).floor().clamp(-half, half - 1) + 0.5) * s - v).pow(2).sum(-1, keepdim=True)
+        if best is None:
+            best, err = torch.full_like(rms, m), e
+        else:
+            better = e < err
+            best, err = torch.where(better, m, best), torch.where(better, e, err)
+    return best * uniform_step(bits)
+
+
+def quant_rows(v: torch.Tensor, bits: int, grid: str, step: float | None = None, group: int = 0) -> torch.Tensor:
+    """Quantize-dequantize every row of v (already rotated) with one scale per row (or per group of `group`). fp32 math."""
+    if group:
+        return quant_rows(v.unflatten(-1, (-1, group)), bits, grid, step).flatten(-2)
     v = v.float()
     d = v.shape[-1]
     half = 1 << (bits - 1)
+    if grid == "uniform_mse":
+        s = v.norm(dim=-1, keepdim=True).clamp(min=1e-30) / math.sqrt(d) * mse_step(v, bits)
+        return ((v / s).floor().clamp(-half, half - 1) + 0.5) * s
     if grid == "absmax":
         s = v.abs().amax(-1, keepdim=True).clamp(min=1e-30) / (half - 0.5)
         return ((v / s).floor().clamp(-half, half - 1) + 0.5) * s

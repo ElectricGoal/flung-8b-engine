@@ -53,7 +53,8 @@ def smooth_scale(art: Artifacts, layer: int, name: str, w: torch.Tensor, alpha: 
 def orbit_hooks(o: dict, art: Artifacts | None) -> Hooks:
     """OrbitQuant fake quant (tools/orbit.py), quantized in the rotated basis and returned in the original one.
     o: w / a = 'lloyd' | 'uniform' | 'absmax' | 'gptq' (w only) | 'g128' (a only: int8 per token and group, unrotated)
-    | None; wbits / abits (4); perm (True; False = block-RHT ablation); rot (True); per: {linear name: overrides}."""
+    | None; wbits / abits (4); agroup (0: one scale per token); perm (True; False = block-RHT ablation); rot (True);
+    per: {linear name: overrides}."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
     import orbit as O
@@ -87,7 +88,7 @@ def orbit_hooks(o: dict, art: Artifacts | None) -> Hooks:
         if c["a"] == "g128":
             g = x.float().unflatten(-1, (-1, 128))
             return Q.act_int8(g).flatten(-2).to(x.dtype)
-        return unrot(c, O.quant_rows(rot(c, x), c["abits"], c["a"])).to(x.dtype)
+        return unrot(c, O.quant_rows(rot(c, x), c["abits"], c["a"], group=c.get("agroup", 0))).to(x.dtype)
 
     return Hooks(weight=weight, act=act)
 
