@@ -63,6 +63,16 @@ QLinear Weights::linear(const std::string& name) {
   QLinear q;
   q.N = static_cast<int>(m["N"].i()), q.K = static_cast<int>(m["K"].i()), q.bits = static_cast<int>(m["bits"].i());
   q.w = as<uint8_t>(name + ".qweight");
+  if (m.has("orbit")) {
+    const Json& o = m["orbit"];
+    q.orbit = true, q.abits = static_cast<int>(m["abits"].i());
+    if (q.abits != 4) throw std::runtime_error(name + ": OrbitQuant linears need 4-bit activations");
+    q.wc = as<float2>(name + ".wc");
+    if (!o["perm"].str.empty()) q.perm = as<int>(o["perm"].str);
+    q.sign = as<float>(o["sign"].str);
+    q.hlog = static_cast<int>(o["hlog"].i()), q.step = static_cast<float>(o["step"].num);
+    return q;
+  }
   if (q.bits < 16) q.s = as<half>(name + ".scale"), q.m = as<half>(name + ".min");
   if (m.has("abits")) {
     q.abits = static_cast<int>(m["abits"].i()), q.rank = static_cast<int>(m["rank"].i());

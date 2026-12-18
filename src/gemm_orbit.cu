@@ -1,0 +1,187 @@
+// OrbitQuant linear (arXiv 2607.02461) on int4 tensor cores at M = 128, in the form integer GEMMs can run:
+//   x' = Pi x online (permutation, Rademacher signs, Walsh-Hadamard per block of h = largest power of two dividing K),
+//   W' = W Pi^T offline (tools/convert.py --orbit), so W' x' = W x.
+// Both sides use one scale per token / weight row on a fixed midrise grid: level (j + 1/2) * scale, j in [-8, 8), with
+// scale = rms * step and step MSE-optimal for N(0, 1), the marginal the rotation gives (paper eq. 2: N(0, 1/d) for unit rows).
+// The accumulation is int32 over the whole K and the scales are applied once:
+//   y[r, n] = sx[r] sw[n] (sum_k a[r, k] u[n, k] + cx[r] + cw[n]),   a = j in [-8, 8) (int4), u = j + 8 in [0, 16) (uint4),
+//   cx = -15/2 sum_k a (prep), cw = 1/2 sum_k u - 15/4 K (converter).
+// No groups, no low-rank branch, no smoothing: the GEMM reads the 4-bit codes and nothing else per weight.
+#include "common.h"
+#include "mma.cuh"
+#include "ops.h"
+
+namespace {
+
+constexpr int G4 = 64;  // k of one mma step
+constexpr int MF = BLK / 16;
+constexpr int WN = 32, NF = WN / 8;
+constexpr int MW = 4, WARPS = MF / MW;
+constexpr int MIN_BLOCKS = 6;
+constexpr int PT = 256;  // prep threads: one block per row
+
+__device__ __forceinline__ void imma_acc(int (&c)[4], const uint4& a, uint32_t b0, uint32_t b1) {
+  asm volatile(
+      "mma.sync.aligned.m16n8k64.row.col.s32.s4.u4.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+      : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
+      : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b0), "r"(b1));
+}
+
+__device__ __forceinline__ float block_sum(float v, float* red) {
+  for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+  __syncthreads();
+  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+  __syncthreads();
+  float t = 0.f;
+  for (int i = 0; i < PT / 32; i++) t += red[i];
+  return t;
+}
+
+struct SrcHalf {  // x [128][K] fp16
+  const half* x;
+  int K;
+  __device__ __forceinline__ float load(int r, int k) const { return __half2float(x[static_cast<size_t>(r) * K + k]); }
+};
+struct SrcLnMod {  // (1 + scale) * LN(h) + shift, as ln_mod(); stats from residual()
+  const float* h;
+  const float2* stats;
+  const FwdParams* p;
+  int layer, which;
+  __device__ __forceinline__ float load(int r, int k) const {
+    const half* mod = p->mod + (static_cast<size_t>(layer) * 6 + 3 * which) * D + k;
+    const float2 st = stats[r];
+    return (1.f + __half2float(mod[D])) * ((h[static_cast<size_t>(r) * D + k] - st.x) * st.y) + __half2float(mod[0]);
+  }
+};
+
+// One block per row: gather by perm (nullptr: already in permuted order) with the signs into shared memory, Hadamard per block of
+// 2^hlog in place, then int4 codes j = floor(x' / sx) in the m16n8k64 A-fragment order of gemm_a4.cu, and X[r] = {sx, cx}.
+template <class Src>
+__global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __restrict__ perm, const float* __restrict__ sign,
+                                                       int K, int hlog, float step, uint32_t* __restrict__ a, float2* __restrict__ X) {
+  extern __shared__ float s[];
+  __shared__ float red[PT / 32];
+  const int r = blockIdx.x;
+  float ss = 0.f;
+  for (int i = threadIdx.x; i < K; i += PT) {
+    const float v = src.load(r, perm ? perm[i] : i) * sign[i];
+    s[i] = v, ss += v * v;
+  }
+  for (int st = 1; st < (1 << hlog); st <<= 1) {  // unnormalized: values come out sqrt(h) too large
+    __syncthreads();
+    for (int j = threadIdx.x; j < K / 2; j += PT) {
+      const int lo = ((j & ~(st - 1)) << 1) | (j & (st - 1)), hi = lo + st;
+      const float x = s[lo], y = s[hi];
+      s[lo] = x + y, s[hi] = x - y;
+    }
+  }
+  const float sx = sqrtf(block_sum(ss, red) / K) * step;  // block_sum syncs: the last stage is visible
+  const float inv = sx > 0.f ? rsqrtf(static_cast<float>(1 << hlog)) / sx : 0.f;
+  const int mf = r >> 4, rr = r & 15;
+  int sum = 0;
+  for (int c = threadIdx.x; c < K / 8; c += PT) {  // 8 consecutive k -> one word, lowest k in the lowest nibble
+    uint32_t word = 0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) {
+      const int q = max(-8, min(7, __float2int_rd(s[c * 8 + i] * inv)));
+      sum += q, word |= static_cast<uint32_t>(q & 15) << (4 * i);
+    }
+    const int g = c >> 3, w = c & 7;
+    a[((g * MF + mf) * 32 + (rr & 7) * 4 + (w & 3)) * 4 + (w >> 2) * 2 + (rr >> 3)] = word;
+  }
+  const float tot = block_sum(static_cast<float>(sum), red);  // |sum| <= 8 K: exact in fp32
+  if (threadIdx.x == 0) X[r] = make_float2(sx, -7.5f * tot);
+}
+
+// C: [splits][128][N] fp32, or with GLU (one split; converter pairs gate and up columns per 32) silu(gate) * up as [128][N/2] fp16
+template <bool GLU>
+__global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
+    orbit_gemm_kernel(const uint4* __restrict__ A, const float2* __restrict__ X, const uint4* __restrict__ W,
+                      const float2* __restrict__ Wc, void* __restrict__ C, int N, int K, int per) {
+  const int lane = threadIdx.x & 31, m0 = (threadIdx.x >> 5) * MW, g = lane >> 2, tq = lane & 3, nb = blockIdx.x, KG = K / G4;
+  const int k0 = blockIdx.y * per, last = min(KG, k0 + per) - 1;
+  int acc[MW][NF][4];
+#pragma unroll
+  for (int mf = 0; mf < MW; mf++)
+#pragma unroll
+    for (int nf = 0; nf < NF; nf++)
+#pragma unroll
+      for (int i = 0; i < 4; i++) acc[mf][nf][i] = 0;
+  const uint4 *w = W + static_cast<size_t>(nb) * KG * 64 + ((k0 >> 1) * 32 + lane) * 4, *a = A + (k0 * MF + m0) * 32 + lane;
+  for (int k = k0; k <= last; k += 2, w += 128, a += 2 * MF * 32) {
+#pragma unroll
+    for (int e = 0; e < 2; e++) {  // two groups share one 64-byte lane entry of the packing
+      const uint4 q0 = w[e * 2], q1 = w[e * 2 + 1];
+      const uint32_t q[4][2] = {{q0.x, q0.y}, {q0.z, q0.w}, {q1.x, q1.y}, {q1.z, q1.w}};
+#pragma unroll
+      for (int mf = 0; mf < MW; mf++) {
+        const uint4 am = a[(e * MF + mf) * 32];
+#pragma unroll
+        for (int nf = 0; nf < NF; nf++) imma_acc(acc[mf][nf], am, q[nf][0], q[nf][1]);
+      }
+    }
+  }
+  const bool first = blockIdx.y == 0;  // the offsets cx + cw go into one split only
+  float y[MW][NF][4];
+#pragma unroll
+  for (int mf = 0; mf < MW; mf++) {
+    const int r0 = (m0 + mf) * 16 + g;
+    const float2 x0 = X[r0], x1 = X[r0 + 8];
+#pragma unroll
+    for (int nf = 0; nf < NF; nf++) {
+      const int col = nb * WN + nf * 8 + tq * 2;
+      const float2 w0 = Wc[col], w1 = Wc[col + 1];
+      const int* c = acc[mf][nf];
+      y[mf][nf][0] = x0.x * w0.x * (static_cast<float>(c[0]) + (first ? x0.y + w0.y : 0.f));
+      y[mf][nf][1] = x0.x * w1.x * (static_cast<float>(c[1]) + (first ? x0.y + w1.y : 0.f));
+      y[mf][nf][2] = x1.x * w0.x * (static_cast<float>(c[2]) + (first ? x1.y + w0.y : 0.f));
+      y[mf][nf][3] = x1.x * w1.x * (static_cast<float>(c[3]) + (first ? x1.y + w1.y : 0.f));
+    }
+  }
+  if (GLU) {
+    auto act = [](float a, float b) { return __float2half(fmaxf(-65504.f, fminf(65504.f, a / (1.f + __expf(-a)) * b))); };
+#pragma unroll
+    for (int mf = 0; mf < MW; mf++)
+#pragma unroll
+      for (int nf = 0; nf < 2; nf++) {
+        const float *ga = y[mf][nf], *up = y[mf][nf + 2];
+        half2* out = static_cast<half2*>(C) + (static_cast<size_t>((m0 + mf) * 16 + g) * (N / 2) + nb * 16 + nf * 8) / 2 + tq;
+        out[0] = __halves2half2(act(ga[0], up[0]), act(ga[1], up[1]));
+        out[8 * (N / 4)] = __halves2half2(act(ga[2], up[2]), act(ga[3], up[3]));
+      }
+    return;
+  }
+  float* Cout = static_cast<float*>(C) + static_cast<size_t>(blockIdx.y) * BLK * N + nb * WN;
+#pragma unroll
+  for (int mf = 0; mf < MW; mf++)
+#pragma unroll
+    for (int nf = 0; nf < NF; nf++) {
+      const int row = (m0 + mf) * 16 + g, col = nf * 8 + tq * 2;
+      *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row) * N + col) = make_float2(y[mf][nf][0], y[mf][nf][1]);
+      *reinterpret_cast<float2*>(Cout + static_cast<size_t>(row + 8) * N + col) = make_float2(y[mf][nf][2], y[mf][nf][3]);
+    }
+}
+
+template <bool GLU, class Src>
+void run(Src src, const QLinear& W, const OrbitScratch& b, void* C, int splits, cudaStream_t st) {
+  orbit_prep_kernel<<<BLK, PT, W.K * sizeof(float), st>>>(src, W.perm, W.sign, W.K, W.hlog, W.step, b.a, b.x);
+  CK(cudaGetLastError());
+  const int per = (W.K / 128 + splits - 1) / splits * 2;  // groups per split, even
+  orbit_gemm_kernel<GLU><<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
+      reinterpret_cast<const uint4*>(b.a), b.x, reinterpret_cast<const uint4*>(W.w), W.wc, C, W.N, W.K, per);
+  CK(cudaGetLastError());
+}
+
+}  // namespace
+
+void orbit_linear(const half* x, const QLinear& W, const OrbitScratch& b, float* C, int splits, cudaStream_t st) {
+  run<false>(SrcHalf{x, W.K}, W, b, C, splits, st);
+}
+void orbit_linear_ln(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                     const OrbitScratch& b, float* C, int splits, cudaStream_t st) {
+  run<false>(SrcLnMod{h, stats, p, layer, which}, W, b, C, splits, st);
+}
+void orbit_linear_ln_glu(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
+                         const OrbitScratch& b, half* u, cudaStream_t st) {
+  run<true>(SrcLnMod{h, stats, p, layer, which}, W, b, u, 1, st);
+}
