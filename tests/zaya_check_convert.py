@@ -3,7 +3,7 @@
 compare with the checkpoint. python tests/zaya_check_convert.py MODEL_DIR ENGINE_FILE [LAYER]
 
 Checks per linear: the codes unpack to the converter's own quantization (relative error of the 4-bit grid, ~0.107 for
-Gaussian rows), the GLU row pairing of gate_up, and the fp32 / int8 side tensors."""
+Gaussian rows; int8 RTN ~0.006), the GLU row pairing of gate_up, and the fp32 / int8 side tensors."""
 import json
 import math
 import os
@@ -15,7 +15,7 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import orbit as O  # noqa: E402
-from convert import unpack_frags  # noqa: E402
+from convert import dequant, unpack_frags  # noqa: E402
 from convert_zaya import Shards  # noqa: E402
 
 
@@ -34,10 +34,12 @@ class Eng:
         return torch.from_numpy(np.frombuffer(self.f.read(e["nbytes"]), dtype=dt).copy()).reshape(e["shape"])
 
 
-def orbit_weight(eng, name):
-    """W' dequantized and rotated back: W ~ unrotate((u - 7.5) * sw)."""
+def weight(eng, name):
+    """The linear dequantized: Orbit rotated back, W ~ unrotate((u - 7.5) * sw); or int8 RTN, W ~ q * s + m per group."""
     m = eng.h["linears"][name]
     n, k = m["N"], m["K"]
+    if "orbit" not in m:
+        return dequant(unpack_frags(eng.get(f"{name}.qweight"), n, k, 8), eng.get(f"{name}.scale"), eng.get(f"{name}.min"))
     units = unpack_frags(eng.get(f"{name}.qweight"), n, k // 4, 16).view(torch.int16).to(torch.int32)
     u = torch.stack([(units >> (4 * i)) & 15 for i in range(4)], -1).reshape(n, k).float()
     wc = eng.get(f"{name}.wc")
@@ -58,10 +60,11 @@ def main():
     h = gu.shape[0] // 2  # converter pairs 16 gate rows with the 16 up rows of the same units
     ref["e5.gate_up"] = torch.stack([gu[:h].reshape(-1, 16, gu.shape[1]), gu[h:].reshape(-1, 16, gu.shape[1])], 1).reshape(gu.shape)
     for k, w in ref.items():
-        deq = orbit_weight(eng, p + k)
+        deq = weight(eng, p + k)
         rel = float((deq - w).norm() / w.norm())
-        print(f"{p + k}: relerr {rel:.4f}")
-        assert 0.09 < rel < 0.125, rel
+        orbit = "orbit" in eng.h["linears"][p + k]
+        print(f"{p + k}: {'orbit' if orbit else 'int8 rtn'} relerr {rel:.4f}")
+        assert (0.09 < rel < 0.125) if orbit else rel < 0.01, rel
     assert torch.equal(eng.get(p + "router.down"), st.get(src + "mlp.gate.down_proj.weight"))
     assert torch.equal(eng.get(p + "conv.g"), st.get(a + "conv_qk_grouped.weight"))
     e = st.get("model.embed_tokens.weight")[:4096]

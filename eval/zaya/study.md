@@ -199,3 +199,163 @@ and fp16 activations, int8 per-row embedding, int8 RTN lm_head.
 
 Caveats: 16 + 16 short texts (3030 answer positions), teacher-forced, one rotation seed for most rows; differences below
 about 0.02 of KL or 1.5 points of agreement are within the seed noise.
+
+## Engine
+
+### File
+
+`tools/convert_zaya.py MODEL_DIR OUT.eng` writes the engine's usual file (`FLUNGENG` v1: JSON header, then aligned
+tensors) with `config.model = "zaya"`. CPU only, one layer at a time from the safetensors shards (the tensor names are
+found by scanning the shard headers). It follows the R8 recommendation above.
+
+| Tensor | Format |
+|---|---|
+| embedding (input of every token) | int8 per row, absmax / 127 |
+| `layers.L.qkv` (rows q 1024, k 256, v_current 128, v_delayed 128; K 2048) and `layers.L.o` (K 1024) | int8 asymmetric RTN, groups of 128 along K, fp16 activations (the `gemm.cu` kernels of the FLUNG head); `--attn orbit4` gives Orbit W4A4 instead |
+| `layers.L.eE.gate_up` (16 experts, gate and up rows paired for the fused GLU) and `layers.L.eE.down` | Orbit W4A4, one rotation for K 2048 shared by all experts of all layers |
+| router (down projection 2048 to 256 with bias and EDA scale, RMSNorm, two 256 x 256 layers, 17 outputs, balancing biases), CCA convolutions, norms, residual scales, QK temp | fp32 |
+| lm_head (tied embedding, 262272 x 2048) | int8 RTN g128, fp16 activations |
+| draft output layer (`diffusion_output_layer`, 262272 x 2048) | Orbit W4A4 |
+| Markov head w1 [262272, 256] and w2 [256, 262272] | fp16 rows; int8 with one scale per output column |
+
+`out/zaya_r8.eng` is 6.00 GB; conversion took 325 s on the laptop's CPU with a peak RSS of 6.26 GB (from
+`getrusage`, printed by the converter; logs/convert_r8.log). The W4A4-attention file is 5.89 GB.
+
+`tests/zaya_check_convert.py MODEL_DIR ENGINE_FILE LAYER` reads one layer back, undoes the packing, the GLU pairing and the
+rotation, and compares with the checkpoint (layer 7 of `out/zaya_r8.eng`: relative error 0.107 for the W4A4 expert linears, as expected
+for the 4-bit grid on Gaussian rows; 0.006 for the int8 attention; router and convolution weights exact; embedding 0.023;
+logs/check_convert_r8.log).
+
+### Forward
+
+One forward takes up to 128 rows. Each row carries its token, position, KV-cache slot, where to find the two tokens before
+it (a row of the same pass or the saved state of the committed sequence; the convolutions and the delayed value need
+them) and the range of keys it sees. Per layer:
+
+1. RMSNorm, qkv projection.
+2. CCA convolutions (`gconv_kernel`: depthwise then grouped, kernel 2 each; one warp per output channel holds its 256
+   weights in registers and loops over the rows).
+3. The rest of CCA, one block per row: q and k residual paths, QK norm with temp, partial NeoX rope (64 of 128 dims) from
+   a table, K/V cache writes (value head 0 from v_current of this token, head 1 from v_delayed of the token before).
+4. Attention, one block per row and query head, online softmax over the visible keys.
+5. o projection, residual scaling, RMSNorm.
+6. Router: down projection (one warp per output), then one block per row for norm, MLP, softmax, biases and top-1.
+7. Experts. The rows' experts go to the host (one sync per layer). The activations are rotated and quantized once, since
+   all experts share the rotation; each expert in use runs the Orbit GEMM, each row takes its expert's output times the
+   router probability (zero for the skip class), and the second residual scaling adds it.
+
+The Orbit GEMMs got a row count, so a pass with 1 or 24 rows computes only the m16 tiles that hold rows (FLUNG calls keep
+all 128). Teacher-forced logits for up to 128 tokens: `build/zaya_engine FILE --score OUT.f32 < IDS`.
+
+### Speculative decoding
+
+The checkpoint's own single-forward scheme (`single_forward_config`: block 16, `dspark_markov`, mask token 4). One pass
+holds the token just decided and K = 7 drafts (causal rows, their K/V go into the cache) and a canvas of 16 mask rows at
+the positions after the decided token. The canvas rows see the committed cache up to the decided token and each other,
+never the drafts, and their K/V is not kept. The verify rows give the target's tokens: greedy accepts drafts while they
+equal the argmax; with temperature and top-p, block verification (Sun et al. 2024) decides how many to keep and samples
+the next token. After a accepted drafts, the committed state (the last two tokens' projections for the convolutions) is
+taken from the pass's rows, and the next drafts come from the canvas rows a+1 .. a+7: draft output layer plus the Markov
+term w1[previous token] @ w2, scaled by 1 / 0.6, as a chain of argmax (or samples) starting from the new token.
+Prefill runs in chunks of 112 rows; the last chunk carries the canvas, so decoding starts with drafts.
+
+### Checks
+
+All on the laptop (RTX 4060 Laptop, 8 GB), `out/zaya_r8.eng`, logs in `~/Workspace/zaya/a/logs/`.
+
+| Check | Command | Result |
+|---|---|---|
+| Engine vs Python R8 fake quantization, 128 tokens teacher-forced (a prompt and the engine's own reply) | `logs/parity_r8.sh` (engine `--score`, `ref/zaya_ref.py logits --quant R8`, `tests/zaya_parity.py`) | same top-1 93.8%, mean KL 0.066 |
+| the same, engine vs bf16 / Python R8 vs bf16 | same | 92.2%, KL 0.088 / 93.8%, KL 0.092 |
+| W4A4-attention file vs Python A (same 128 tokens) | `logs/parity.sh` | 85.2%, KL 0.15; engine vs bf16 KL 0.25, Python A vs bf16 KL 0.29 |
+| Greedy speculative == autoregressive, 20 exam prompts x 256 tokens | `tests/zaya_spec_check.sh out/zaya_r8.eng logs/check20.ids 256` | 20 / 20 identical |
+| Sampling: same seed twice; temperature 1e-3 against greedy, 10 prompts x 128 | `tests/zaya_sample_check.sh out/zaya_r8.eng logs/check10.ids 128` | 10 / 10, 10 / 10 |
+| Converter round trip, layer 7 | `tests/zaya_check_convert.py ../model out/zaya_r8.eng 7` | as above |
+| Orbit GEMM at 4096 x 2048, 2048 x 2048, 2048 x 1024 | `tests/make_orbit_case.py` + `build/test_orbit` | rel 9e-8 against the emulation |
+| FLUNG unchanged | `flung_check/run.sh`: 4 prompts, binary from main vs this tree, `flung8b_orbit.eng` | identical ids |
+
+The engine and the Python fake quantization do not round in the same places (fp16 activations and accumulation, the
+order of the sums), so they differ by about as much as each differs from bf16, at positions where the top two logits are
+close.
+
+### Speed and memory
+
+Interleaved runs of the two binaries, 20 exam prompts (10 GSM8K, 10 HumanEval) x 256 new tokens, greedy, `logs/ab.sh`:
+
+| | ms per forward | tokens per forward | tok/s |
+|---|---|---|---|
+| autoregressive | 11.6 | 1 | 86 |
+| speculative, 7 drafts | 28.7 | 4.40 | 154 |
+
+Decode tok/s is (tokens - 1) / decode time, prefill excluded. A speculative pass has 24 rows (8 verify + 16 canvas) that
+use about 12 of the 16 experts in each layer, so the expert weights are read about 12 times instead of once; with
+`ZAYA_PROFILE=1` the experts are 13.8 of the 29.5 ms, the int8 head 4.4 ms, the draft output layer 1.4 ms and the
+Markov chain 2.4 ms. In the autoregressive pass the int8 head (537 MB) is 3.8 of 11.7 ms.
+
+VRAM, nvidia-smi peak sampled every 100 ms (`logs/vram.sh`): 6406 MiB with `--ctx 4096` and a 3000-token prompt;
+6890 MiB with `--ctx 16384` and a 12000-token prompt (prefill 15.3 s, decode 43.5 tok/s at that length: the attention
+kernel reads the keys once per query head and is slow at long context). The KV cache costs 40 KB per token.
+
+### Exams
+
+`eval/zaya_eval.py`: GSM8K and HumanEval prompts and scoring of `eval/tasks.py`, the model's chat template with thinking
+off (`enable_thinking=False`, so the prompt ends in `<|im_start|>assistant\n<think></think>\n\n`), max-new 1536, ctx
+4096, speculative decoding with 7 drafts, `out/zaya_r8.eng`. Results in `~/Workspace/zaya/a/results/`. To decide between
+settings I used the first 60 problems of each; the full 200 / 164 are left for the final setting.
+
+| First 60 | greedy | temperature 0.6, top-p 0.95, seed 1973 |
+|---|---|---|
+| GSM8K | 73.3% (44), 17 replies hit max-new | 70.0% (42), 20 hit max-new |
+| HumanEval pass@1 | 78.3% (47), 6 hit max-new | 86.7% (52), 5 hit max-new |
+| decode tok/s, tokens per forward (GSM8K / HumanEval) | 104 / 132, 3.35 / 4.25 | 97 / 126, 3.30 / 4.25 |
+| mean reply (GSM8K / HumanEval) | 794 / 326 tokens | 881 / 324 tokens |
+
+Greedy GSM8K over the first 113 problems: 69.0%, 43 replies capped. Every greedy GSM8K reply that ended before the cap is
+right (43 of 43 in the first 60, 70 of 70 in the first 113); almost every capped one is wrong (1 of 17). So the GSM8K
+score at 1536 tokens measures the length of the replies, not the arithmetic.
+
+Why so long: no repetition loops (I checked how much of the last 1500 characters repeats earlier text: at most 11%).
+With thinking off the model still deliberates in the reply ("We are given... Interpretation... But wait..."), and in 8
+of the 60 it closes a `</think>` of its own before the answer. Sampling at the card's setting does not shorten it (mean
+881 tokens, 20 capped). To see whether this is the model or the quantization, I teacher-forced three capped replies (first
+500 tokens) through the bf16 reference: bf16's argmax equals the engine's next token at 92.2%, 89.8% and 94.8% of the
+positions, the same agreement as on the study texts, so bf16 would write in the same way along these replies. In two
+of the three, bf16's first token differs from the engine's ("Let"), so a bf16 reply would take another path from the
+start, and I cannot say from this how long it would be.
+
+### How to run
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build zaya_engine
+python tools/convert_zaya.py MODEL_DIR out/zaya_r8.eng          # CPU, ~6 GB RAM, ~5.5 min
+tools/zaya "What is 17 * 23?"                                    # chat (models/zaya -> the checkpoint, for the tokenizer)
+build/zaya_engine out/zaya_r8.eng [--ar] [--temperature 0.6 --top-p 0.95 --seed 1973] < IDS   # one prompt of ids per line, JSON out
+python eval/zaya_eval.py --task gsm8k --out R.jsonl --engine out/zaya_r8.eng [--n 60] [--max-new 4096 --ctx 8192]
+tests/zaya_spec_check.sh out/zaya_r8.eng IDS 256
+tests/zaya_sample_check.sh out/zaya_r8.eng IDS 128
+python tests/zaya_check_convert.py MODEL_DIR out/zaya_r8.eng 7
+python tests/test_zaya_ref.py                                    # reference vs transformers, 2 and 3 layers (GPU)
+```
+
+### Differences from the reference code and from Orbit
+
+- The engine has its own CCA, router and speculative pass written from `modeling_zaya.py` and the checkpoint's
+  single-forward config; nothing of it runs transformers or vLLM. The bf16 reference and the fake quantization are the
+  Python side (`ref/zaya_ref.py`).
+- Orbit as in this repo (`ORBITQUANT.md`): one fixed random rotation per input width (permutation, signs, Hadamard block),
+  int4 midrise grid with one scale per row from the RMS, activations int4 per token, no calibration and no learned rotation.
+  Here only the experts and the draft output layer use it; attention, head and embedding are int8, the router and the
+  convolutions fp32. The experts of a layer share one rotation, so the activations are rotated and quantized once for
+  all of them.
+- The draft output layer is quantized (Orbit W4A4) and the Markov head's w2 is int8; both only change which drafts are
+  proposed, never the output of greedy decoding.
+
+### Not done, or not checked
+
+- Full GSM8K 200 / HumanEval 164 on the final setting, and GSM8K with a larger token budget over all problems.
+- bf16 generation for the exam prompts (the reference has no KV cache; one layer at a time over 40 layers per token would
+  take hours).
+- Long context beyond 12000 tokens; the attention kernel is simple and slow there.
+- Faster speculative passes: the experts dominate (12 of 16 read per layer). Fewer canvas rows or grouping the rows by
+  expert would not reduce the weight reads; a W4A4 head (study variant F) would cost accuracy.
+
