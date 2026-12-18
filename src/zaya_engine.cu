@@ -13,6 +13,7 @@
 
 namespace zaya {
 namespace {
+constexpr int ATTN_SPLITS = 4;  // K splits of the int8 attention GEMMs (N = 1536 / 2048 is only 12 / 16 column tiles)
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 template <class T>
@@ -61,7 +62,8 @@ Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string
       w.gate_up[e] = w_.linear(p + "e" + std::to_string(e) + ".gate_up");
       w.down[e] = w_.linear(p + "e" + std::to_string(e) + ".down");
     }
-    if (!w.qkv.orbit || !w.o.orbit || !w.gate_up[0].orbit || !w.down[0].orbit) throw std::runtime_error("ZAYA linears must be Orbit");
+    if (!w.gate_up[0].orbit || !w.down[0].orbit || w.qkv.orbit != w.o.orbit) throw std::runtime_error("unsupported ZAYA linears");
+    w.qkv.acc16 = w.o.acc16 = getenv("ZAYA_ATTN_ACC32") == nullptr;  // int8 attention: fp16 accumulation per 64-k tile
     lw_.push_back(w);
   }
   cap_ = (ctx + 2 * CANVAS + 63) / 64 * 64;
@@ -80,10 +82,11 @@ Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string
   meta_ = dalloc<RowMeta>(1);
   map_ = dalloc<int>(2 * MAXM);
   h_ = dalloc<float>(MAXM * ZD);
-  C_ = dalloc<float>(MAXM * ZD);
+  C_ = dalloc<float>(ATTN_SPLITS * MAXM * ZD);
   state_ = dalloc<float>(static_cast<size_t>(L_) * 2 * QKV);
   xq_ = dalloc<float>(static_cast<size_t>(L_) * MAXM * QKV);
   rs_ = dalloc<float>(MAXM * RH);
+  G_ = dalloc<float>(MAXM * QK);
   prob_ = dalloc<float>(MAXM);
   logits_ = dalloc<float>(static_cast<size_t>(MAXM) * V_);
   dlogits_ = dalloc<float>(static_cast<size_t>(MAXM) * V_);
@@ -138,7 +141,7 @@ void Engine::forward(const RowMeta& m, int nhead, const int* head_rows, int ncan
   CK(cudaMemcpyAsync(meta_, hmeta_, sizeof(RowMeta), cudaMemcpyHostToDevice, st_));
   CK(cudaMemcpyAsync(map_, maps, 2 * MAXM * sizeof(int), cudaMemcpyHostToDevice, st_));
   static const bool prof = getenv("ZAYA_PROFILE") != nullptr;  // host-timed sections with a sync after each (slower)
-  static double tsec[5] = {};
+  static double tsec[10] = {};
   static int tn = 0;
   auto tick = [&](int i, Clock::time_point& t) {
     if (!prof) return;
@@ -152,44 +155,71 @@ void Engine::forward(const RowMeta& m, int nhead, const int* head_rows, int ncan
   for (int l = 0; l < L_; l++) {
     const LayerW& w = lw_[l];
     rmsnorm_rows(h_, nullptr, M, w.ln1, eps_, x_, st_);
-    orbit_linear(x_, w.qkv, ob_, C_, 1, st_);
+    if (w.qkv.orbit) {
+      orbit_prep(x_, w.qkv, ob_, st_, M);
+      orbit_gemm(w.qkv, ob_, C_, 1, false, st_, M);
+    } else {
+      gemm(x_, w.qkv, C_, ATTN_SPLITS, st_);
+      sum_splits(C_, ATTN_SPLITS, M, QKV, st_);
+    }
+    tick(5, tp);
     cca(C_, state_ + static_cast<size_t>(l) * 2 * QKV, meta_, M, w, rope_, Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_,
-        xq_ + static_cast<size_t>(l) * MAXM * QKV, st_);
+        xq_ + static_cast<size_t>(l) * MAXM * QKV, G_, st_);
+    tick(6, tp);
     attention_zaya(Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_, meta_, M, O_, st_);
-    orbit_linear(O_, w.o, ob_, C_, 1, st_);
+    tick(7, tp);
+    if (w.o.orbit) {
+      orbit_prep(O_, w.o, ob_, st_, M);
+      orbit_gemm(w.o, ob_, C_, 1, false, st_, M);
+    } else {
+      gemm(O_, w.o, C_, ATTN_SPLITS, st_);
+      sum_splits(C_, ATTN_SPLITS, M, ZD, st_);
+    }
     residual_scale(h_, C_, w.res1, M, st_);
     tick(0, tp);
     rmsnorm_rows(h_, nullptr, M, w.ln2, eps_, x_, st_);
     router(x_, M, w, l > 0, rs_, expert_, prob_, eps_, st_);
+    tick(8, tp);
     CK(cudaMemcpyAsync(hexp_, expert_, M * sizeof(int), cudaMemcpyDeviceToHost, st_));
-    orbit_prep(x_, w.gate_up[0], ob_, st_);  // every expert of a layer shares the rotation of its input
+    orbit_prep(x_, w.gate_up[0], ob_, st_, M);  // every expert of a layer shares the rotation of its input
     CK(cudaStreamSynchronize(st_));
     tick(1, tp);
     bool used[NE] = {};
     for (int r = 0; r < M; r++)
       if (hexp_[r] >= 0) used[hexp_[r]] = true;
     for (int e = 0; e < NE; e++)
-      if (used[e]) orbit_gemm(w.gate_up[e], ob_, Ue_ + static_cast<size_t>(e) * MAXM * FFZ, 1, true, st_);
+      if (used[e]) orbit_gemm(w.gate_up[e], ob_, Ue_ + static_cast<size_t>(e) * MAXM * FFZ, 1, true, st_, M);
     select_rows(Ue_, expert_, M, U_, st_);
-    orbit_prep(U_, w.down[0], ob_, st_);
+    orbit_prep(U_, w.down[0], ob_, st_, M);
     for (int e = 0; e < NE; e++)
-      if (used[e]) orbit_gemm(w.down[e], ob_, Ce_ + static_cast<size_t>(e) * MAXM * ZD, 1, false, st_);
+      if (used[e]) orbit_gemm(w.down[e], ob_, Ce_ + static_cast<size_t>(e) * MAXM * ZD, 1, false, st_, M);
     moe_residual(h_, Ce_, expert_, prob_, w.res2, M, st_);
     tick(2, tp);
   }
   if (nhead) {
     rmsnorm_rows(h_, map_, nhead, final_norm_, eps_, x_, st_);
-    head_.orbit ? orbit_linear(x_, head_, ob_, logits_, 1, st_) : gemm(x_, head_, logits_, 1, st_);
+    if (head_.orbit) {
+      orbit_prep(x_, head_, ob_, st_, nhead);
+      orbit_gemm(head_, ob_, logits_, 1, false, st_, nhead);
+    } else {
+      gemm(x_, head_, logits_, 1, st_);
+    }
     tick(3, tp);
   }
   if (ncanvas) {
     rmsnorm_rows(h_, map_ + MAXM, ncanvas, final_norm_, eps_, X_, st_);
-    dout_.orbit ? orbit_linear(X_, dout_, ob_, dlogits_, 1, st_) : gemm(X_, dout_, dlogits_, 1, st_);
+    if (dout_.orbit) {
+      orbit_prep(X_, dout_, ob_, st_, ncanvas);
+      orbit_gemm(dout_, ob_, dlogits_, 1, false, st_, ncanvas);
+    } else {
+      gemm(X_, dout_, dlogits_, 1, st_);
+    }
     tick(4, tp);
   }
   if (prof && ++tn % 4 == 0)
-    fprintf(stderr, "profile, ms per forward over %d: attention %.2f, router+sync %.2f, experts %.2f, head %.2f, draft head %.2f\n", tn,
-            tsec[0] / tn, tsec[1] / tn, tsec[2] / tn, tsec[3] / tn, tsec[4] / tn);
+    fprintf(stderr, "profile, ms per forward over %d: qkv %.2f, cca %.2f, attention %.2f, o+residual %.2f, norm+router %.2f, "
+            "expert prep+sync %.2f, experts %.2f, head %.2f, draft head %.2f\n", tn, tsec[5] / tn, tsec[6] / tn, tsec[7] / tn,
+            tsec[0] / tn, tsec[8] / tn, tsec[1] / tn, tsec[2] / tn, tsec[3] / tn, tsec[4] / tn);
 }
 
 namespace {

@@ -2,8 +2,9 @@
 """ZAYA1.5-8B-Diffusion (bf16 shards + draft-heads.safetensors) -> one engine file, quantized with Orbit.
 
 Same file format and packers as tools/convert.py (FLUNGENG v1, config.model = "zaya"). What is stored how:
-  layers.L.qkv       Orbit W4A4, rows [q 1024 | k 256 | v_current 128 | v_delayed 128], K 2048
-  layers.L.o         Orbit W4A4, K 1024
+  layers.L.qkv       rows [q 1024 | k 256 | v_current 128 | v_delayed 128], K 2048: int8 asymmetric RTN in groups of 128
+                     with fp16 activations (gemm.cu, default; --attn rtn8), or Orbit W4A4 / W4A8 (--attn orbit4 / orbit8)
+  layers.L.o         K 1024, the same as qkv
   layers.L.eE.gate_up Orbit W4A4 with gate and up rows paired per 32 for the GLU epilogue, K 2048
   layers.L.eE.down   Orbit W4A4, K 2048
   router, convolutions, norms, residual scales: fp32 (fc1, fc2, out_proj transposed, [K, N])
@@ -12,7 +13,7 @@ Same file format and packers as tools/convert.py (FLUNGENG v1, config.model = "z
   draft.out          the draft heads' own output layer, Orbit W4A4 (--draft-head rtn8: int8 like the head); it only changes
                      which tokens are drafted, never the output; draft.w1 [V, 256] fp16, draft.w2q [256, V] int8
                      with one scale per vocab column (draft.w2s)
-Usage: python tools/convert_zaya.py MODEL_DIR OUT.eng [--orbit-attn 4|8] [--orbit-experts 4|8] [--twice down] [--layers N]
+Usage: python tools/convert_zaya.py MODEL_DIR OUT.eng [--attn rtn8|orbit4|orbit8] [--orbit-experts 4|8] [--twice down] [--layers N]
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orbit as O  # noqa: E402
-from convert import GROUP, Writer, orbit_lut, orbit_quant, pack_a4, pack_frags, pair_rows, quantize_rtn  # noqa: E402
+from convert import GROUP, Writer, dequant, orbit_lut, orbit_quant, pack_a4, pack_frags, pair_rows, quantize_rtn  # noqa: E402
 
 
 class Shards:
@@ -74,7 +75,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model_dir")
     ap.add_argument("out")
-    ap.add_argument("--orbit-attn", type=int, default=4, choices=[4, 8], help="activation bits of qkv and o")
+    ap.add_argument("--attn", default="rtn8", choices=["rtn8", "orbit4", "orbit8"], help="qkv and o: int8 weights + fp16 "
+                    "activations, or Orbit with 4- or 8-bit activations (attention is the most sensitive part: eval/zaya/study.md)")
     ap.add_argument("--orbit-experts", type=int, default=4, choices=[4, 8], help="activation bits of the expert linears")
     ap.add_argument("--twice", default="", help="linears with a second rotation round: any of qkv,o,gate_up,down")
     ap.add_argument("--head", default="rtn8", choices=["rtn8", "orbit"], help="the tied output head")
@@ -124,8 +126,11 @@ def main():
         p = f"layers.{l}."
         for n in ("ln1", "ln2"):
             add(p + n, "f32", [d])
-        add_orbit(p + "qkv", nh * hd + nkv * hd * 2, d, args.orbit_attn, "qkv" in twice)
-        add_orbit(p + "o", d, nh * hd, args.orbit_attn, "o" in twice)
+        for n, (rows, k) in {"qkv": (nh * hd + nkv * hd * 2, d), "o": (d, nh * hd)}.items():
+            if args.attn == "rtn8":
+                add_rtn8(p + n, rows, k)
+            else:
+                add_orbit(p + n, rows, k, int(args.attn[-1]), n in twice)
         c = (nh + nkv) * hd
         add(p + "conv.dw", "f32", [c, 2])
         add(p + "conv.dw_b", "f32", [c])
@@ -174,9 +179,11 @@ def main():
 
     def put_rtn8(name, wt):  # in row chunks: the [V, d] fp32 temporaries of quantize_rtn would not fit in 6 GB
         parts = [quantize_rtn(wt[i:i + 32768], 8) for i in range(0, wt.shape[0], 32768)]
-        w.put(f"{name}.qweight", pack_frags(torch.cat([p[0] for p in parts]), 8))
-        w.put(f"{name}.scale", torch.cat([p[1] for p in parts], 1))
-        w.put(f"{name}.min", torch.cat([p[2] for p in parts], 1))
+        q, s, m = torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts], 1), torch.cat([p[2] for p in parts], 1)
+        w.put(f"{name}.qweight", pack_frags(q, 8))
+        w.put(f"{name}.scale", s)
+        w.put(f"{name}.min", m)
+        return float((dequant(q, s, m) - wt).norm() / wt.norm()) if wt.shape[0] <= 4096 else float("nan")
 
     emb = st.get("model.embed_tokens.weight")
     es = emb.abs().amax(1).clamp(min=1e-30) / 127
@@ -194,8 +201,9 @@ def main():
         w.put(p + "ln1", g("input_layernorm.weight"))
         w.put(p + "ln2", g("post_attention_layernorm.weight"))
         a = "self_attn.qkv_proj."
-        errs = [put_orbit(p + "qkv", torch.cat([g(a + n + ".weight") for n in ("q_proj", "k_proj", "v_proj_current", "v_proj_delayed")]))]
-        errs.append(put_orbit(p + "o", g("self_attn.o_proj.weight")))
+        put_attn = put_orbit if args.attn != "rtn8" else put_rtn8
+        errs = [put_attn(p + "qkv", torch.cat([g(a + n + ".weight") for n in ("q_proj", "k_proj", "v_proj_current", "v_proj_delayed")]))]
+        errs.append(put_attn(p + "o", g("self_attn.o_proj.weight")))
         w.put(p + "conv.dw", g(a + "conv_qk_depthwise.weight")[:, 0].contiguous())
         w.put(p + "conv.dw_b", g(a + "conv_qk_depthwise.bias"))
         w.put(p + "conv.g", g(a + "conv_qk_grouped.weight").contiguous())

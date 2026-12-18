@@ -51,29 +51,44 @@ __device__ __forceinline__ const float* src_row(const float* C, const float* sta
   return idx >= 0 ? C + static_cast<size_t>(idx) * QKV : state + (idx == -1 ? QKV : 0);
 }
 
-// CCA (modeling_zaya.py ZayaCCAProjection + ZayaQKNorm + partial rope) for one row
+// CCA convolutions on q|k (1280 channels): depthwise kernel 2, then grouped (10 groups of 128) kernel 2, both causal over
+// the row's two previous tokens. A warp per output channel holds its 256 weights in registers and loops over the rows,
+// so the 1.3 MB of weights per layer are read once by all SMs (one block per row read them M times through one SM).
+__global__ void __launch_bounds__(T) gconv_kernel(const float* C, const float* state, const RowMeta* m, int M, LayerW w, float* G) {
+  const int lane = threadIdx.x & 31, o = blockIdx.x * (T / 32) + (threadIdx.x >> 5), g0 = (o / HDZ) * HDZ;
+  float2 wr[HDZ / 32], dw[HDZ / 32];
+  float db[HDZ / 32];
+#pragma unroll
+  for (int k = 0; k < HDZ / 32; k++) {
+    const int i = lane + 32 * k;
+    wr[k] = reinterpret_cast<const float2*>(w.g)[static_cast<size_t>(o) * HDZ + i];
+    dw[k] = reinterpret_cast<const float2*>(w.dw)[g0 + i];
+    db[k] = w.dw_b[g0 + i];
+  }
+  const float gb = w.g_b[o];
+  for (int r = 0; r < M; r++) {
+    const float *a = C + static_cast<size_t>(r) * QKV + g0, *b = src_row(C, state, m->prev1[r]) + g0, *c = src_row(C, state, m->prev2[r]) + g0;
+    float s = 0.f;
+#pragma unroll
+    for (int k = 0; k < HDZ / 32; k++) {
+      const int i = lane + 32 * k;
+      const float o1 = dw[k].x * b[i] + dw[k].y * a[i] + db[k], o1p = dw[k].x * c[i] + dw[k].y * b[i] + db[k];
+      s += wr[k].x * o1p + wr[k].y * o1;
+    }
+    s = warp_sum(s);
+    if (lane == 0) G[static_cast<size_t>(r) * QK + o] = s + gb;
+  }
+}
+
+// CCA (modeling_zaya.py ZayaCCAProjection + ZayaQKNorm + partial rope) for one row, the convolutions from gconv_kernel
 __global__ void __launch_bounds__(T) cca_kernel(const float* C, const float* state, const RowMeta* m, LayerW w, const float2* rope, half* Q,
-                                                half* Kc, half* Vc, int cap, float* xq) {
-  __shared__ float x0[QK], o1[QK], o1p[QK], fin[QK];
+                                                half* Kc, half* Vc, int cap, float* xq, const float* G) {
+  __shared__ float x0[QK], fin[QK];
   __shared__ float scl[NQ + NKV];
   const int r = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
   const float *a = C + static_cast<size_t>(r) * QKV, *b = src_row(C, state, m->prev1[r]), *c = src_row(C, state, m->prev2[r]);
   for (int i = tid; i < QKV; i += T) xq[static_cast<size_t>(r) * QKV + i] = a[i];
-  for (int i = tid; i < QK; i += T) {
-    x0[i] = a[i];
-    const float w0 = w.dw[2 * i], w1 = w.dw[2 * i + 1];
-    o1[i] = w0 * b[i] + w1 * a[i] + w.dw_b[i];   // depthwise conv at t
-    o1p[i] = w0 * c[i] + w1 * b[i] + w.dw_b[i];  // and at t - 1
-  }
-  __syncthreads();
-  for (int o = warp; o < QK; o += T / 32) {  // grouped conv: groups of 128 channels, kernel 2
-    const int g0 = (o / HDZ) * HDZ;
-    const float* wr = w.g + static_cast<size_t>(o) * HDZ * 2;
-    float s = 0.f;
-    for (int i = lane; i < HDZ; i += 32) s += wr[2 * i] * o1p[g0 + i] + wr[2 * i + 1] * o1[g0 + i];
-    s = warp_sum(s);
-    if (lane == 0) fin[o] = s + w.g_b[o];
-  }
+  for (int i = tid; i < QK; i += T) x0[i] = a[i], fin[i] = G[static_cast<size_t>(r) * QK + i];
   __syncthreads();
   for (int i = tid; i < NQ * HDZ; i += T) {  // residual paths: q' = (q + k_rep) / 2, k' = mean of its group's q'
     const int h = i / HDZ, d = i % HDZ;
@@ -152,6 +167,15 @@ __global__ void __launch_bounds__(128) attn_kernel(const half* Q, const half* Kc
   float num = 0.f;
   for (int w = 0; w < 4; w++) num += wm[w] == -INFINITY ? 0.f : wacc[w][d] * __expf(wm[w] - M);
   O[static_cast<size_t>(r) * NQ * HDZ + h * HDZ + d] = __float2half(num / den);
+}
+
+__global__ void sum_splits_kernel(float* C, int splits, int M, int N) {
+  const size_t part = static_cast<size_t>(MAXM) * N;
+  for (int i = blockIdx.x * T + threadIdx.x; i < M * N; i += gridDim.x * T) {
+    float s = C[i];
+    for (int k = 1; k < splits; k++) s += C[k * part + i];
+    C[i] = s;
+  }
 }
 
 __global__ void residual_kernel(float* h, const float* y, const float* rs4) {
@@ -402,12 +426,17 @@ void rmsnorm_rows(const float* h, const int* map, int M, const float* w, float e
   CK(cudaGetLastError());
 }
 void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, const float2* rope, half* Q, half* Kc, half* Vc,
-         int cap, float* xq, cudaStream_t st) {
-  cca_kernel<<<M, T, 0, st>>>(C, state, m, w, rope, Q, Kc, Vc, cap, xq);
+         int cap, float* xq, float* G, cudaStream_t st) {
+  gconv_kernel<<<QK / (T / 32), T, 0, st>>>(C, state, m, M, w, G);
+  cca_kernel<<<M, T, 0, st>>>(C, state, m, w, rope, Q, Kc, Vc, cap, xq, G);
   CK(cudaGetLastError());
 }
 void attention_zaya(const half* Q, const half* Kc, const half* Vc, int cap, const RowMeta* m, int M, half* O, cudaStream_t st) {
   attn_kernel<<<dim3(M, NQ), 128, 0, st>>>(Q, Kc, Vc, cap, m, O);
+  CK(cudaGetLastError());
+}
+void sum_splits(float* C, int splits, int M, int N, cudaStream_t st) {
+  sum_splits_kernel<<<(M * N + T - 1) / T, T, 0, st>>>(C, splits, M, N);
   CK(cudaGetLastError());
 }
 void residual_scale(float* h, const float* y, const float* rs4, int M, cudaStream_t st) {

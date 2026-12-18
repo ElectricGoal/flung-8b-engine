@@ -4,7 +4,8 @@
   python eval/zaya_eval.py --summarize eval/results/zaya_*.jsonl
 
 One engine process per call, prompts fed in order; finished ids (already in --out) are skipped, so a run that hits its time
-limit resumes where it stopped. Greedy decoding. Prompts: the model's chat template via its tokenizer (transformers),
+limit resumes where it stopped. Greedy decoding unless --temperature (with --top-p, --seed; the engine seeds its RNG
+again for every prompt, so a resumed run samples the same as an unbroken one). Prompts: the model's chat template via its tokenizer (transformers),
 thinking off by default (`<think></think>` prefilled).
 """
 from __future__ import annotations
@@ -49,6 +50,9 @@ def main():
     ap.add_argument("--think", default="off", choices=["off", "on", "hybrid"])
     ap.add_argument("--max-new", type=int, default=1536)
     ap.add_argument("--ctx", type=int, default=4096)
+    ap.add_argument("--temperature", type=float, default=0)
+    ap.add_argument("--top-p", type=float, default=1)
+    ap.add_argument("--seed", type=int, default=1973)
     ap.add_argument("--n", type=int, default=0, help="first n items only")
     ap.add_argument("--limit-s", type=float, default=0, help="stop feeding new prompts after this many seconds")
     ap.add_argument("--dump-ids", help="write the prompts' token ids (one line each) to this file and exit")
@@ -82,7 +86,8 @@ def main():
     if not todo:
         print("nothing to do")
         return summarize([args.out])
-    cmd = [args.bin, args.engine, "--max-new", str(args.max_new), "--ctx", str(args.ctx)] + (["--ar"] if args.ar else [])
+    cmd = [args.bin, args.engine, "--max-new", str(args.max_new), "--ctx", str(args.ctx), "--temperature", str(args.temperature),
+           "--top-p", str(args.top_p), "--seed", str(args.seed)] + (["--ar"] if args.ar else [])
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     t0 = time.time()
     with open(args.out, "a") as f:

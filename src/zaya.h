@@ -34,8 +34,10 @@ void rmsnorm_rows(const float* h, const int* map, int M, const float* w, float e
 // C: [128][QKV] qkv projection; state: [2][QKV] of this layer; writes Q [M][NQ*HDZ], K/V cache rows, and keeps C's rows in xq.
 // rope: [position][ROT / 2] {cos, sin}
 void cca(const float* C, const float* state, const RowMeta* m, int M, const LayerW& w, const float2* rope, half* Q, half* Kc, half* Vc,
-         int cap, float* xq, cudaStream_t st);
+         int cap, float* xq, float* G, cudaStream_t st);  // G: [128][QK] scratch
 void attention_zaya(const half* Q, const half* Kc, const half* Vc, int cap, const RowMeta* m, int M, half* O, cudaStream_t st);
+// C[0] += C[1..splits) for the first M rows (gemm.cu split-K partial sums of [128][N])
+void sum_splits(float* C, int splits, int M, int N, cudaStream_t st);
 // h = (y + hb) * hs + (h + rb) * rs, rs4 = [hb, hs, rb, rs]
 void residual_scale(float* h, const float* y, const float* rs4, int M, cudaStream_t st);
 // router of one layer on x (post-attention norm output); rs: router state [M][RH] in/out (EDA), replaced by this layer's
@@ -105,7 +107,7 @@ class Engine {
   // device buffers
   RowMeta* meta_ = nullptr;
   int* map_ = nullptr;
-  float *h_ = nullptr, *C_ = nullptr, *state_ = nullptr, *xq_ = nullptr, *rs_ = nullptr, *prob_ = nullptr;
+  float *h_ = nullptr, *C_ = nullptr, *G_ = nullptr, *state_ = nullptr, *xq_ = nullptr, *rs_ = nullptr, *prob_ = nullptr;
   float *logits_ = nullptr, *dlogits_ = nullptr, *Ce_ = nullptr, *probs_ = nullptr, *dz_ = nullptr, *dprobs_ = nullptr, *tmp_ = nullptr,
         *small_ = nullptr;
   half *x_ = nullptr, *X_ = nullptr, *U_ = nullptr, *Ue_ = nullptr, *Q_ = nullptr, *O_ = nullptr, *Kc_ = nullptr, *Vc_ = nullptr;
