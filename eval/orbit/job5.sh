@@ -6,6 +6,16 @@ for c in 10752_3584_4_1_1 3584_3584_4_1_1 3584_3584_4_1_2 3584_9600_4_1_1 3584_9
   sp=1; case $c in 3584_*) sp=2;; esac
   build/test_orbit out/t/o_$c.bin $sp
 done
+if [ -x build2/test_orbit ]; then  # the register transform (build2): correctness on every case, then A/B time vs the old kernel
+  ok=1
+  for c in out/t/o_*.bin; do
+    sp=1; case $c in *_3584_9600_*|*3584_3584_*) sp=2;; esac
+    build2/test_orbit $c $sp || ok=0
+    FLUNG_ORBIT_SMEM_PREP=1 build2/test_orbit $c $sp | sed 's/^/smem: /'
+    case $c in *19200_3584_*) build2/test_orbit $c 0 || ok=0;; esac
+  done
+  echo "build2 tests ok=$ok"
+fi
 for v in "a4t2w 4 mlp.2" "mixw attn.qkv:4,attn.proj:4,mlp.0:4,mlp.2:8 ''" "m8w attn.qkv:4,attn.proj:4,mlp.0:8,mlp.2:8 ''" \
          "q4w attn.qkv:4,attn.proj:8,mlp.0:8,mlp.2:8 ''"; do eval set -- $v
   echo "== engine orbit_$1 ($2, twice '$3', wmse)"
