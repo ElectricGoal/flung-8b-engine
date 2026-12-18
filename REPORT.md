@@ -13,9 +13,9 @@ GPTQ/SVDQ engines (int8 output head, fp16 KV or fp8 KV, the same sampler).
 **Rotation (paper eq. 9).** Pi_d = blkdiag(H_h D_1 .. H_h D_{d/h}) P_pi with h the largest power of two dividing d
 (3584 = 7 x 512, 9600 = 75 x 128), one uniform random permutation and one sign vector per input size, drawn from a
 fixed seed (`tools/orbit.py`). Offline the converter rotates each weight row (W' = W Pi^T); online one CUDA kernel per
-linear (`orbit_prep_kernel` in `src/gemm_orbit.cu`, one block per token) gathers the token through the permutation and
-signs into shared memory, runs the fast Walsh-Hadamard transform per block, picks the token scale and writes the
-integer codes directly in the tensor-core fragment order. The rotation cancels in W' x' = W x; no inverse is ever applied.
+linear (`orbit_prep_reg_kernel` in `src/gemm_orbit.cu`, one CTA per token) gathers the token through the permutation
+and signs, runs the fast Walsh-Hadamard transform per block, picks the token scale and writes the integer codes
+directly in the tensor-core fragment order. The rotation cancels in W' x' = W x; no inverse is ever applied.
 - qkv and mlp.0 read the residual stream through the modulated LayerNorm inside the same kernel (the modulation is a
   per-step elementwise affine; it is applied before the rotation, so it does not need to commute with it).
 - mlp.2's permutation is folded into mlp.0's output rows by the converter (gate and up rows reordered together), so
@@ -145,4 +145,19 @@ are in `eval/orbit/logs/`.
 
 ## Not done and risks
 
-TBD
+- One seed (1973) for the fast variant's full runs unless noted in the scorecard; the paired differences to SVDQ and
+  GPTQ v1 are all within noise (sign tests p > 0.3). Single-seed GSM8K / HumanEval differences of 1 to 3 points are
+  not evidence either way.
+- Agreement differences between variants are small (0.3 to 1 point); natalia_s64 alone ranked them differently from
+  the four-run mean (for example `mix` 0.9771 with the earlier binary, 0.9723 with the final one). I picked by the
+  four-run mean.
+- Not run: MBPP, SVAMP, the NVIDIA L4, fp8 KV in the accuracy runs (the speed bench uses it), recall cells other than
+  4000/start and 6000/middle.
+- The rotation seeds are fixed (`tools/orbit.py`: `rpbh(d, 0)` and `rpbh(d, 1)`); other seeds were not tried.
+- Kernel limits: the register transform handles Hadamard blocks of 512 (K <= 4096) and 128 (K <= 10240); other shapes
+  fall back to the shared-memory transform. The second round needs K <= 9728. All trunk linears must be OrbitQuant or
+  none; per linear type the activations may be int4 or int8.
+- int4-activation linears use the uniform grid for the weights too: in fake quant that costs 0.9 points of agreement
+  against the Lloyd-Max codebook (`ob_unimse_w4a8abs` 0.9546 vs `ob_lloyd_w4a8abs` 0.9636), which is the main price of
+  running on int4 tensor cores.
+- Engine files of the variants not kept (to stay under 40 GB) are rebuilt in about a minute with `tools/convert.py`.
