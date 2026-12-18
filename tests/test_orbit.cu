@@ -6,9 +6,10 @@
 
 int main(int argc, char** argv) {
   FILE* f = argc > 1 ? fopen(argv[1], "rb") : nullptr;
-  int hd[3];
+  int hd[4];
   float step;
-  if (!f || fread(hd, 4, 3, f) != 3 || fread(&step, 4, 1, f) != 1) return 2;
+  uint4 lut;
+  if (!f || fread(hd, 4, 4, f) != 4 || fread(&step, 4, 1, f) != 1 || fread(&lut, 16, 1, f) != 1) return 2;
   const int n = hd[0], k = hd[1], sp = argc > 2 ? atoi(argv[2]) : 1, splits = sp ? sp : 1;
   const bool glu = !sp;
   bool ok = true;
@@ -22,7 +23,7 @@ int main(int argc, char** argv) {
   };
   const half* x = static_cast<half*>(load(128ull * k * 2));
   QLinear L{n, k, 4, false};
-  L.abits = 4, L.orbit = true, L.hlog = hd[2], L.step = step;
+  L.abits = hd[2], L.orbit = true, L.hlog = hd[3], L.step = step, L.lut = lut;
   L.perm = static_cast<int*>(load(4ull * k));
   L.sign = static_cast<float*>(load(4ull * k));
   L.w = static_cast<uint8_t*>(load(static_cast<size_t>(n) * k / 2));
@@ -32,7 +33,7 @@ int main(int argc, char** argv) {
   if (!ok || fread(c.data(), 4, nc, f) != nc) return 3;
   OrbitScratch b;
   float* dc;
-  CK(cudaMalloc(&b.a, 64ull * k)); CK(cudaMalloc(&b.x, 128 * 8)); CK(cudaMalloc(&dc, got.size() * 4));
+  CK(cudaMalloc(&b.a, 16ull * k * L.abits)); CK(cudaMalloc(&b.x, 128 * 8)); CK(cudaMalloc(&dc, got.size() * 4));
   float* h;
   float2* stats;
   half* mod;
@@ -89,6 +90,6 @@ int main(int argc, char** argv) {
     err += (v - c[i]) * static_cast<double>(v - c[i]), ref += c[i] * static_cast<double>(c[i]);
   }
   const double rel = std::sqrt(err / ref);
-  printf("orbit N=%d K=%d splits=%d rel=%.2e  %.3f ms\n", n, k, sp, rel, ms / 200);
+  printf("orbit a%d N=%d K=%d splits=%d rel=%.2e  %.3f ms\n", L.abits, n, k, sp, rel, ms / 200);
   return rel < 2e-3 ? 0 : 1;
 }

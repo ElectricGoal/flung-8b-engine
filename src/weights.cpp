@@ -66,7 +66,12 @@ QLinear Weights::linear(const std::string& name) {
   if (m.has("orbit")) {
     const Json& o = m["orbit"];
     q.orbit = true, q.abits = static_cast<int>(m["abits"].i());
-    if (q.abits != 4) throw std::runtime_error(name + ": OrbitQuant linears need 4-bit activations");
+    if (q.abits != 4 && q.abits != 8) throw std::runtime_error(name + ": OrbitQuant linears need 4- or 8-bit activations");
+    if (q.abits == 8) {  // the codebook: 16 signed bytes
+      uint8_t b[16];
+      for (int i = 0; i < 16; i++) b[i] = static_cast<uint8_t>(static_cast<int>(o["lut"].arr.at(i).num));
+      memcpy(&q.lut, b, 16);
+    }
     q.wc = as<float2>(name + ".wc");
     if (!o["perm"].str.empty()) q.perm = as<int>(o["perm"].str);
     q.sign = as<float>(o["sign"].str);

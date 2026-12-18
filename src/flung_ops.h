@@ -103,7 +103,7 @@ class SplitGemm : public FlungOp {
             rt_.buf("a4.vx", sizeof(half2) * BLK * BLK / 2).as<half2>()};
   }
   OrbitScratch ob() {  // scratch of the OrbitQuant kernels, shared by all of them
-    return {rt_.buf("ob.act", sizeof(uint32_t) * BLK * w_.K / 8).as<uint32_t>(), rt_.buf("ob.x", sizeof(float2) * BLK).as<float2>()};
+    return {rt_.buf("ob.act", static_cast<size_t>(BLK) * w_.K * w_.abits / 8).as<uint32_t>(), rt_.buf("ob.x", sizeof(float2) * BLK).as<float2>()};
   }
   QLinear w_;
 

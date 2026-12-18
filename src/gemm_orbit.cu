@@ -1,12 +1,14 @@
-// OrbitQuant linear (arXiv 2607.02461) on int4 tensor cores at M = 128, in the form integer GEMMs can run:
+// OrbitQuant linear (arXiv 2607.02461) on integer tensor cores at M = 128, in the form integer GEMMs can run:
 //   x' = Pi x online (permutation, Rademacher signs, Walsh-Hadamard per block of h = largest power of two dividing K),
 //   W' = W Pi^T offline (tools/convert.py --orbit), so W' x' = W x.
-// Both sides use one scale per token / weight row on a fixed midrise grid: level (j + 1/2) * scale, j in [-8, 8), with
-// scale = rms * step and step MSE-optimal for N(0, 1), the marginal the rotation gives (paper eq. 2: N(0, 1/d) for unit rows).
-// The accumulation is int32 over the whole K and the scales are applied once:
-//   y[r, n] = sx[r] sw[n] (sum_k a[r, k] u[n, k] + cx[r] + cw[n]),   a = j in [-8, 8) (int4), u = j + 8 in [0, 16) (uint4),
-//   cx = -15/2 sum_k a (prep), cw = 1/2 sum_k u - 15/4 K (converter).
+// One scale per token and one per weight row, int32 accumulation over the whole K, the scales applied once at the end.
 // No groups, no low-rank branch, no smoothing: the GEMM reads the 4-bit codes and nothing else per weight.
+//
+// abits 4 (int4 x uint4 mma): weights on the midrise grid (u - 15/2) sw, u in [0, 16); activations a in [-8, 8), value (a + 1/2) sx:
+//   y[r, n] = sx[r] sw[n] (sum_k a u + cx[r] + cw[n]),  cx = -15/2 sum_k a (prep), cw = 1/2 sum_k u - 15/4 K (converter).
+// abits 8 (int8 x int8 mma): the 4-bit weight code indexes a 16-entry int8 codebook (the paper's Lloyd-Max levels for N(0, 1),
+//   scaled to int8; a byte permute per 4 codes), activations a in [-127, 127] with sx = absmax / 127:  y = sx sw sum_k a lut[u].
+// Token scales: step > 0 is the paper's fixed grid, sx = rms * step; step = 0 is absmax (sx = max |x'| / 7.5 for int4).
 #include "common.h"
 #include "mma.cuh"
 #include "ops.h"
@@ -56,7 +58,17 @@ struct SrcLnMod {  // (1 + scale) * LN(h) + shift, as ln_mod(); stats from resid
 
 // One block per row: gather by perm (nullptr: already in permuted order) with the signs into shared memory, Hadamard per block of
 // 2^hlog in place, then int4 codes j = floor(x' / sx) in the m16n8k64 A-fragment order of gemm_a4.cu, and X[r] = {sx, cx}.
-template <class Src>
+__device__ __forceinline__ float block_max(float v, float* red) {
+  for (int o = 16; o; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, o));
+  __syncthreads();
+  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+  __syncthreads();
+  float t = 0.f;
+  for (int i = 0; i < PT / 32; i++) t = fmaxf(t, red[i]);
+  return t;
+}
+
+template <int AB, class Src>
 __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __restrict__ perm, const float* __restrict__ sign,
                                                        int K, int hlog, float step, uint32_t* __restrict__ a, float2* __restrict__ X) {
   extern __shared__ float s[];
@@ -75,29 +87,69 @@ __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __re
       s[lo] = x + y, s[hi] = x - y;
     }
   }
-  const float sx = sqrtf(block_sum(ss, red) / K) * step;  // block_sum syncs: the last stage is visible
-  const float inv = sx > 0.f ? rsqrtf(static_cast<float>(1 << hlog)) / sx : 0.f;
+  const float hs = rsqrtf(static_cast<float>(1 << hlog));  // the transform above is unnormalized
+  float sx;
+  if (step > 0.f) {
+    sx = sqrtf(block_sum(ss, red) / K) * step;  // block_sum syncs: the last stage is visible
+  } else {
+    float m = 0.f;
+    __syncthreads();
+    for (int i = threadIdx.x; i < K; i += PT) m = fmaxf(m, fabsf(s[i]));
+    sx = block_max(m, red) * hs / (AB == 4 ? 7.5f : 127.f);
+  }
+  const float inv = sx > 0.f ? hs / sx : 0.f;
   const int mf = r >> 4, rr = r & 15;
   int sum = 0;
-  for (int c = threadIdx.x; c < K / 8; c += PT) {  // 8 consecutive k -> one word, lowest k in the lowest nibble
-    uint32_t word = 0;
-#pragma unroll
-    for (int i = 0; i < 8; i++) {
-      const int q = max(-8, min(7, __float2int_rd(s[c * 8 + i] * inv)));
-      sum += q, word |= static_cast<uint32_t>(q & 15) << (4 * i);
-    }
+  for (int c = threadIdx.x; c < K / 8; c += PT) {  // 8 consecutive k
     const int g = c >> 3, w = c & 7;
-    a[((g * MF + mf) * 32 + (rr & 7) * 4 + (w & 3)) * 4 + (w >> 2) * 2 + (rr >> 3)] = word;
+    if (AB == 4) {  // one word, lowest k in the lowest nibble, in the m16n8k64 A-fragment order of gemm_a4.cu
+      uint32_t word = 0;
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        const int q = max(-8, min(7, __float2int_rd(s[c * 8 + i] * inv)));
+        sum += q, word |= static_cast<uint32_t>(q & 15) << (4 * i);
+      }
+      a[((g * MF + mf) * 32 + (rr & 7) * 4 + (w & 3)) * 4 + (w >> 2) * 2 + (rr >> 3)] = word;
+    } else {  // two words (k + 0..3, k + 4..7) of the m16n8k32 A fragments that pair with the 4-bit weight packing: [K/64][MF][2][32][4]
+      uint32_t word[2] = {0, 0};
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        const int q = max(-127, min(127, __float2int_rn(s[c * 8 + i] * inv)));
+        word[i >> 2] |= static_cast<uint32_t>(q & 255) << (8 * (i & 3));
+      }
+      uint32_t* p = a + ((((g * MF + mf) * 2 + (w >> 2)) * 32 + (rr & 7) * 4 + (w & 3)) * 4) + (rr >> 3);
+      p[0] = word[0], p[2] = word[1];
+    }
   }
-  const float tot = block_sum(static_cast<float>(sum), red);  // |sum| <= 8 K: exact in fp32
-  if (threadIdx.x == 0) X[r] = make_float2(sx, -7.5f * tot);
+  if (AB == 4) {
+    const float tot = block_sum(static_cast<float>(sum), red);  // |sum| <= 8 K: exact in fp32
+    if (threadIdx.x == 0) X[r] = make_float2(sx, -7.5f * tot);
+  } else if (threadIdx.x == 0) {
+    X[r] = make_float2(sx, 0.f);
+  }
+}
+
+// 8 codes of 4 bits -> 8 int8 codebook entries (lo: codes 0..3, hi: 4..7). t0 t1: entries 0..7, t2 t3: entries 8..15.
+__device__ __forceinline__ void lut8(uint32_t x, uint32_t t0, uint32_t t1, uint32_t t2, uint32_t t3, uint32_t& lo, uint32_t& hi) {
+  const uint32_t sel = x & 0x77777777u;
+  const uint32_t m = ((x >> 3) & 0x11111111u) * 9u;  // selector 9 where bit 3 is set: byte 1 (0x80) sign-replicated = 0xff
+  const uint32_t m0 = __byte_perm(0x8000u, 0u, m), m1 = __byte_perm(0x8000u, 0u, m >> 16);
+  lo = (__byte_perm(t0, t1, sel) & ~m0) | (__byte_perm(t2, t3, sel) & m0);
+  hi = (__byte_perm(t0, t1, sel >> 16) & ~m1) | (__byte_perm(t2, t3, sel >> 16) & m1);
+}
+
+__device__ __forceinline__ void imma8_acc(int (&c)[4], const uint4& a, uint32_t b0, uint32_t b1) {
+  asm volatile(
+      "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+      : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
+      : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b0), "r"(b1));
 }
 
 // C: [splits][128][N] fp32, or with GLU (one split; converter pairs gate and up columns per 32) silu(gate) * up as [128][N/2] fp16
-template <bool GLU>
+template <int AB, bool GLU>
 __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
     orbit_gemm_kernel(const uint4* __restrict__ A, const float2* __restrict__ X, const uint4* __restrict__ W,
-                      const float2* __restrict__ Wc, void* __restrict__ C, int N, int K, int per) {
+                      const float2* __restrict__ Wc, uint4 lut, void* __restrict__ C, int N, int K, int per) {
   const int lane = threadIdx.x & 31, m0 = (threadIdx.x >> 5) * MW, g = lane >> 2, tq = lane & 3, nb = blockIdx.x, KG = K / G4;
   const int k0 = blockIdx.y * per, last = min(KG, k0 + per) - 1;
   int acc[MW][NF][4];
@@ -107,17 +159,33 @@ __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
     for (int nf = 0; nf < NF; nf++)
 #pragma unroll
       for (int i = 0; i < 4; i++) acc[mf][nf][i] = 0;
-  const uint4 *w = W + static_cast<size_t>(nb) * KG * 64 + ((k0 >> 1) * 32 + lane) * 4, *a = A + (k0 * MF + m0) * 32 + lane;
-  for (int k = k0; k <= last; k += 2, w += 128, a += 2 * MF * 32) {
+  const int AS = AB / 4;  // activation uint4 per lane, group and m16 fragment
+  const uint4 *w = W + static_cast<size_t>(nb) * KG * 64 + ((k0 >> 1) * 32 + lane) * 4, *a = A + (k0 * MF + m0) * AS * 32 + lane;
+  for (int k = k0; k <= last; k += 2, w += 128, a += 2 * MF * AS * 32) {
 #pragma unroll
     for (int e = 0; e < 2; e++) {  // two groups share one 64-byte lane entry of the packing
       const uint4 q0 = w[e * 2], q1 = w[e * 2 + 1];
       const uint32_t q[4][2] = {{q0.x, q0.y}, {q0.z, q0.w}, {q1.x, q1.y}, {q1.z, q1.w}};
+      if (AB == 4) {
 #pragma unroll
-      for (int mf = 0; mf < MW; mf++) {
-        const uint4 am = a[(e * MF + mf) * 32];
+        for (int mf = 0; mf < MW; mf++) {
+          const uint4 am = a[(e * MF + mf) * 32];
 #pragma unroll
-        for (int nf = 0; nf < NF; nf++) imma_acc(acc[mf][nf], am, q[nf][0], q[nf][1]);
+          for (int nf = 0; nf < NF; nf++) imma_acc(acc[mf][nf], am, q[nf][0], q[nf][1]);
+        }
+      } else {
+#pragma unroll
+        for (int h = 0; h < 2; h++) {  // k + 0..31 and k + 32..63 of the group
+          uint32_t b[NF][2];
+#pragma unroll
+          for (int nf = 0; nf < NF; nf++) lut8(q[nf][h], lut.x, lut.y, lut.z, lut.w, b[nf][0], b[nf][1]);
+#pragma unroll
+          for (int mf = 0; mf < MW; mf++) {
+            const uint4 am = a[((e * MF + mf) * 2 + h) * 32];
+#pragma unroll
+            for (int nf = 0; nf < NF; nf++) imma8_acc(acc[mf][nf], am, b[nf][0], b[nf][1]);
+          }
+        }
       }
     }
   }
@@ -162,14 +230,19 @@ __global__ void __launch_bounds__(WARPS * 32, MIN_BLOCKS)
     }
 }
 
-template <bool GLU, class Src>
-void run(Src src, const QLinear& W, const OrbitScratch& b, void* C, int splits, cudaStream_t st) {
-  orbit_prep_kernel<<<BLK, PT, W.K * sizeof(float), st>>>(src, W.perm, W.sign, W.K, W.hlog, W.step, b.a, b.x);
+template <int AB, bool GLU, class Src>
+void run_ab(Src src, const QLinear& W, const OrbitScratch& b, void* C, int splits, cudaStream_t st) {
+  orbit_prep_kernel<AB><<<BLK, PT, W.K * sizeof(float), st>>>(src, W.perm, W.sign, W.K, W.hlog, W.step, b.a, b.x);
   CK(cudaGetLastError());
   const int per = (W.K / 128 + splits - 1) / splits * 2;  // groups per split, even
-  orbit_gemm_kernel<GLU><<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
-      reinterpret_cast<const uint4*>(b.a), b.x, reinterpret_cast<const uint4*>(W.w), W.wc, C, W.N, W.K, per);
+  orbit_gemm_kernel<AB, GLU><<<dim3(W.N / WN, splits), WARPS * 32, 0, st>>>(
+      reinterpret_cast<const uint4*>(b.a), b.x, reinterpret_cast<const uint4*>(W.w), W.wc, W.lut, C, W.N, W.K, per);
   CK(cudaGetLastError());
+}
+template <bool GLU, class Src>
+void run(Src src, const QLinear& W, const OrbitScratch& b, void* C, int splits, cudaStream_t st) {
+  if (W.abits == 8) run_ab<8, GLU>(src, W, b, C, splits, st);
+  else run_ab<4, GLU>(src, W, b, C, splits, st);
 }
 
 }  // namespace

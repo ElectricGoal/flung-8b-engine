@@ -30,17 +30,18 @@ struct QLinear {
   const uint8_t *down = nullptr, *up = nullptr;  // fp16 fragments, [rank padded to 128, K] and [N, rank]
   const void* S = nullptr;      // scales and 4-bit zeros in fragment order (pack_scales_a4), instead of s and m
   const uint32_t* Z = nullptr;
-  // OrbitQuant linears (gemm_orbit.cu): abits 4, rotation of the input, one scale and offset per weight row
+  // OrbitQuant linears (gemm_orbit.cu): abits 4 or 8, rotation of the input, one scale and offset per weight row
   bool orbit = false;
+  uint4 lut = {};               // abits 8: int8 codebook entry of each 4-bit weight code (16 bytes)
   const float2* wc = nullptr;   // [N] {sw, cw}
   const int* perm = nullptr;    // [K] input permutation, nullptr: the producer already writes x in permuted order
   const float* sign = nullptr;  // [K] +-1
   int hlog = 0;                 // Hadamard block = 2^hlog
-  float step = 0.f;             // activation grid step in units of the token's rms
+  float step = 0.f;             // activation grid step in units of the token's rms; 0: absmax per token
 };
 
 struct OrbitScratch {
-  uint32_t* a;  // [K/64][8][32][4] int4 activations in mma fragment order
+  uint32_t* a;  // abits 4: [K/64][8][32][4] int4, abits 8: [K/64][8][2][32][4] int8 activations in mma fragment order
   float2* x;    // [128] {sx, cx}
 };
 
