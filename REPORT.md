@@ -64,11 +64,25 @@ integer codes directly in the tensor-core fragment order. The rotation cancels i
 - Speed of the GEMM alone vs SVDQ's (`test_orbit` / `test_gemm_a4`, RTX 4060, ms): qkv 0.103 vs 0.145, proj 0.049 vs
   0.058, mlp.0 with GLU 0.216 vs 0.252, mlp.2 0.124 vs 0.168 (int8 activations: 0.207).
 
-**Variants measured in full** (both data-free; the engine file is 4.46 GB for all):
-- `orbit_m8`: int4 activations on qkv and proj, int8 on mlp.0 and mlp.2; one RPBH round.
-- the fast variant: int4 activations everywhere, with the second round on mlp.2 (`a4t2`), or int8 on mlp.2 (`mix`).
-The choice inside each pair was made by agreement over four golden runs (natalia and chat0, 32 and 64 steps; no exam
-problems) before any full run.
+**Variants** (all data-free, 4.46 GB engine files; activation bits per linear qkv / proj / mlp.0 / mlp.2):
+
+| Engine | Activations | Rounds | Weight scale | Agreement, 4 golden runs | natalia_s64 | ms / forward (bench) |
+|---|---|---|---|---|---|---|
+| `orbit_a4t2` | 4 / 4 / 4 / 4 | 2 on mlp.2 | rms | 0.9454 | 0.9723 | 23.2 |
+| `orbit_a4t2w` | 4 / 4 / 4 / 4 | 2 on mlp.2 | MSE | 0.9431 | 0.9734 | 23.1 |
+| `orbit_mix` | 4 / 4 / 4 / 8 | 1 | rms | **0.9485** | 0.9723 | 24.1 |
+| `orbit_mixw` | 4 / 4 / 4 / 8 | 1 | MSE | 0.9454 | 0.9695 | 24.5 |
+| `orbit_m8` | 4 / 4 / 8 / 8 | 1 | rms | **0.9561** | 0.9799 | as m8w |
+| `orbit_m8w` | 4 / 4 / 8 / 8 | 1 | MSE | 0.9555 | 0.9808 | 25.9 / 27.5 |
+| SVDQ | | | | 0.9450 | 0.9746 | 28.7 |
+| GPTQ v1 | | | | 0.9556 | 0.9858 | 33.3 |
+
+Agreement over four golden runs: teacher-forced, mean of natalia_s64, natalia_s32, chat0_s64, chat0_s32 (no exam
+problems; `eval/orbit/agree.sh`, final binary). Bench: one GSM8K prompt, 64 steps, no early stop, fp8 KV,
+`tests/bench.sh`, engines alternated in one GPU slot (the earlier prep kernel; the final one is about 1 ms faster).
+The full runs were meant to go to the best of each pair. A locale bug in the pick (printf with a comma decimal) made the
+job take `m8w` and `mixw`. `m8` and `m8w` tie (0.9561 vs 0.9555), so `m8w` stayed the accurate variant; the fast one
+was corrected to `mix` before its full run.
 
 ## Scorecard
 
