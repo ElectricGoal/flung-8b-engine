@@ -32,4 +32,3 @@ for c in "10752 3584 1" "3584 3584 2" "19200 3584 0" "3584 9600 2"; do set -- $c
   [ -f out/t/s_$1_$2.bin ] || python tests/make_gemm_case.py out/t/s_$1_$2.bin $1 $2 4 128 > /dev/null
   build/test_gemm_a4 out/t/s_$1_$2.bin $3
 done
-bash eval/orbit/study2.sh 2>&1 | grep -v Warn
