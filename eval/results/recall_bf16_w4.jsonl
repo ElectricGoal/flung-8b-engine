@@ -1,0 +1,11 @@
+{"size": 4000, "place": "start", "trial": 0, "grade": "missed", "reply": "There is no specific passphrase mentioned in the text.", "want": "SADDLE-62"}
+{"size": 4000, "place": "start", "trial": 1, "grade": "missed", "reply": "Thephrase is not mentioned in the text above.", "want": "MARBLE-70"}
+{"size": 4000, "place": "start", "trial": 2, "grade": "missed", "reply": "Thephrase is not mentioned in the text above.", "want": "COMET-83"}
+{"size": 4000, "place": "start", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "FALCON-82"}
+{"size": 4000, "place": "start", "trial": 4, "grade": "missed", "reply": "Thephrase is not explicitly mentioned in the text above.", "want": "JUNIPER-93"}
+{"size": 4000, "place": "start", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the given text.", "want": "MAGNOLIA-66"}
+{"size": 4000, "place": "start", "trial": 6, "grade": "missed", "reply": "Thephrase is not mentioned in the text above.", "want": "VELVET-10"}
+{"size": 4000, "place": "start", "trial": 7, "grade": "missed", "reply": "There is no specific passphrase mentioned in the text above.", "want": "PEBBLE-93"}
+{"size": 4000, "place": "start", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the given text.", "want": "BEACON-24"}
+{"size": 4000, "place": "start", "trial": 9, "grade": "missed", "reply": "The passphrase mentioned in the text above is not explicitly provided in the text.", "want": "HARBOR-76"}
+{"size": 4000, "place": "start", "trial": 10, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided.", "want": "LANTERN-14"}

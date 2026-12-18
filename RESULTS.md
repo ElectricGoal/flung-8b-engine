@@ -259,28 +259,51 @@ Peak VRAM in MB on the RTX 4060 for one gsm8k0 reply. It is device-wide (`cudaMe
 - `tests/long_context.sh 150`: a code word placed in 3791 prompt tokens is recalled correctly at `--ctx 4608` by SVDQ with `--kv-fp8`
   (peak 6729 MB), and by GPTQ v1 with fp16 KV, with `--no-a8` and with `--kv-fp8` (peak 6062 MB).
 
-### Recall quality past 4k tokens
-GPTQ v1 with `--kv-fp8`, 64 steps, seed 1973. A passphrase ("MAGNOLIA-nn") is hidden at 10%, 50% or 90%
-of unrelated filler (GSM8K test questions), then asked for. "Multi" hides four similar passphrases and asks for one.
+### Recall in long prompts
+RTX 4060, 64 steps, seed 1973, `--kv-fp8`. `eval/recall.py` hides a passphrase (like "MEADOW-95") in unrelated filler
+(GSM8K test questions that the exams don't use) at 10% (start), 50% (middle) or 90% (end) of the prompt, then asks for it.
+"Multi" hides four similar passphrases and asks for one. Each cell has 20 prompts, each with its own passphrase and
+filler order, and every weight set gets the same prompts. The numbers are exact answers out of 20, as bf16 / GPTQ v1 / SVDQ.
+bf16 is the official code (`eval/bf16_recall.py`), which is slow on an 8 GB card, so I ran it on four cells only ("-" = not run).
 
-| Prompt | Start (10%) | Middle (50%) | End (90%) | Multi | Peak VRAM |
+| Prompt | Start (10%) | Middle (50%) | End (90%) | Multi | Peak VRAM, GPTQ v1 / SVDQ |
 |---|---|---|---|---|---|
-| ~2k | exact | exact | exact | exact | 5523 MB |
-| ~4k | misspelled | exact | exact | exact | 6031 MB |
-| ~6k | missed | misspelled | exact | misspelled | 6538 MB |
-| ~8k | missed | missed | exact | missed | 7012 MB |
-| ~9.5k | missed | missed | exact | missed | 7394 MB |
-| ~11k | missed | missed | exact | wrong one | 7771 MB |
+| ~2k | - / 19 / 20 | - / 20 / 20 | - / 20 / 19 | - / 18 / 20 | 5492 / 6158 MB |
+| ~3k | 16 / 17 / 16 | - / 20 / 18 | - / 18 / 19 | - / 15 / 16 | 5726 / 6393 MB |
+| ~4k | 9 / 2 / 1 | - / 18 / 19 | - / 18 / 18 | 18 / 18 / 11 | 5966 / 6632 MB |
+| ~5k | - / 0 / 0 | - / 18 / 17 | - / 20 / 20 | - / 11 / 8 | 6217 / 6884 MB |
+| ~6k | - / 0 / 0 | 16 / 7 / 7 | - / 20 / 20 | - / 5 / 6 | 6456 / 7123 MB |
+| ~8k | - / 0 / 0 | - / 0 / 0 | - / 20 / 20 | - / 3 / 2 | 6947 / 7614 MB |
 
-- "Misspelled" means the right number with a garbled word (for example "AGNOLIA-15"). "Missed" means the model
-  replied that the passphrase is not in the text.
-- GSM8K, first 20 problems: 16/20 with no filler, 13/20 with ~8k tokens of filler before the question
-  (3 lost, none gained; a small sample).
-- bf16 reference (`ref/stream_model.py`) on six of these prompts: it misses the same 8k start, middle and multi
-  prompts, finds the 8k end one, and gives the same near-misses at 4k start and 6k middle ("MAGOLIA-15",
-  "MAGOLIA-62"). The loss comes from the model, not from W4 weights or the fp8 KV cache.
-- In practice: dependable to ~4k tokens, usable with slips to ~6k, and past that only the most recent few
-  thousand tokens are really used. The model card does not state the training context length.
+- What counts is how far the fact is before the question, not how long the prompt is. Up to ~2.5k tokens back, both
+  weight sets find it in 16 or more of 20. At ~2.9k back (6k middle) they find 7, and from ~3.5k back (4k start,
+  8k middle) 0 to 2. A fact near the end is always found, also in an 8k prompt.
+- The original model reaches further. At 4k start it finds 9, against 2 and 1 (paired sign test: p = 0.016 and 0.008).
+  At 6k middle it finds 16, against 7 and 7 (p = 0.004 each). At 3k start all three are level. So the loss is partly
+  a limit of the model, which also misses more than half at ~3.5k back, and partly comes from the compression.
+- The compression loss most likely comes from the 4-bit weights. At 4k start, GPTQ v1 scores about the same with fp16 KV (1),
+  with fp16 activations (`--no-a8`, 2), as GPTQ v2 (1) and on three older builds of the engine (2 to 3). The official
+  code with the GPTQ v1 trunk weights swapped in finds 0 of 11 prompts where bf16 finds 6. With fp16 KV, the whole 4k
+  row stays about the same: GPTQ v1 1 / 18 / 17 / 17, SVDQ 1 / 20 / 18 / 10.
+- SVDQ and GPTQ v1 differ in one cell: with four similar passphrases at 4k, SVDQ finds 11 and GPTQ v1 18 (p = 0.039).
+  SVDQ more often returns one of the other three.
+- GSM8K, first 100 problems, with unrelated filler before the question (`--gsm8k 100`):
+
+  | Filler | GPTQ v1 | SVDQ |
+  |---|---|---|
+  | none | 88 | 88 |
+  | ~4k tokens | 88 | 86 |
+  | ~8k tokens | 83 | 79 |
+
+  SVDQ's drop at 8k is real (9 lost, 0 gained, p = 0.004). GPTQ v1's drop (6 lost, 1 gained, p = 0.125) and the gap
+  between the two at 8k (p = 0.29) could be chance. bf16 was not run on this test.
+- In practice: keep what the model must use within the last ~2.5k tokens. Long unrelated text in front costs
+  little up to ~4k tokens and a few points at ~8k.
+- Not measured: bf16 on the other cells, the SVDQ weights in the official code, and whether fitting the 4-bit weights
+  on long prompts would recover the loss.
+- Training lengths from the paper (arXiv 2612.06003, Sec 5.1 and Table 3): sequences of up to 2,048 tokens in
+  pre-training, up to 5,120 in mid-training, and 16,384 positions in the final fine-tuning, where positions count
+  the clean and the noisy copy.
 
 ## Mixed-precision engine (`out/flung8b_mix05.eng`)
 Measured on an earlier build with fp16 activations. The three mixed engines (mix05, qp, pd) gained nothing, so their files are not published. Each can be rebuilt with the command in its section.

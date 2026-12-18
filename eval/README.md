@@ -116,3 +116,11 @@ exact prompt and extraction (not published).
 current extraction. The engine (GPTQ v1) gives 68.90 on the same seeds (0.0 [−3.66, 3.46] p=1.0) and 69.21 over 8 seeds.
 bf16 is 1.8 pt under the bar in this harness, so the gap is not quantization. An earlier bf16 run scored 66.67, which is within noise of this one.
 Details: [RESULTS.md](../RESULTS.md#humaneval-engine-vs-the-original-bf16-model); replies: `results/ref_bf16_l4_humaneval_s64.jsonl`; script: `bf16_humaneval.py`.
+
+## Recall in long prompts (2026-12-18)
+
+`python eval/recall.py --engine out/flung8b.eng --tag svdq --kv-fp8` hides a passphrase in 2k to 8k tokens of filler, 20 prompts per cell;
+`--gsm8k 100` puts the filler in front of GSM8K problems; `--summarize` prints every `results/recall_*.jsonl`.
+`bf16_recall.py` runs the same prompts on the original model. Tags: `bf16`, `gptq`, `svdq` (fp8 KV), `*_fp16` (fp16 KV), `*_gsm8k`,
+`bf16_w4` (official code with GPTQ v1 weights), `d_*` (GPTQ v1 at 4k start: older builds, `--no-a8`, fp16 KV, GPTQ v2).
+Table: [RESULTS.md](../RESULTS.md#recall-in-long-prompts).

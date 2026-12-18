@@ -37,7 +37,7 @@
 <div class="stat"><b>145 tok/s</b><span>speed on math questions</span></div>
 <div class="stat"><b>88.6% · 65.4%</b><span>correct answers: math test (GSM8K) · coding test (HumanEval)</span></div>
 <div class="stat"><b>7650 MB</b><span>most GPU memory used during the tests</span></div>
-<div class="stat"><b>~6.9k</b><span>tokens of text fit in memory with the smaller cache (it reliably remembers ~4k)</span></div>
+<div class="stat"><b>~6.9k</b><span>tokens of text fit in memory with the smaller cache (it reliably uses the last ~2.5k)</span></div>
 </div>
 <p class="cap">Default settings with the default weights (<a href="#how-svdq">SVDQ</a>), 200 math and 164 coding problems. Scores are the average of 8 runs, speeds of 3 runs on the RTX 4060. For comparison, the lab that made the model reports 87.9% and 70.7% for the full-size original. When I ran the original myself, it got 68.9% on the coding test. <a href="#versions">GPTQ v1</a>, the smaller alternative, gets 69.2% there.</p>
 
@@ -255,8 +255,8 @@
 <p style="margin-top:0">Think of the KV cache as a notebook: the longer the text, the more pages it needs. The model's weights already take about 5.2 GB, so the notebook has to fit in what's left. <b>Context</b> is the number of tokens the model can keep in it. Bars past the red line are over my safe limit.</p>
 <div class="chart" id="vram"></div>
 <p class="cap">Measured with the SVDQ weights, for the whole card with almost nothing else running. Out of the box the engine uses the first row, 16-bit at 4096 tokens. That is over my safe limit: it runs on my laptop because little else uses the GPU. If other programs do, use the 8-bit cache (<code>--kv-fp8</code>). Largest context under the 7.3 GB limit (estimated between measurements): ~3.4k with the 16-bit cache, ~6.9k with the 8-bit one. The weights alone take 5233 MB. With GPTQ they take 4565 MB, so ~4.7k and ~9.6k fit.</p>
-<p><b>Fitting is not the same as remembering.</b> I hid a passphrase in long text and asked for it back. Up to ~4k tokens, the model finds it anywhere. At ~6k it misses one near the start, and from ~8k up it only finds facts near the end. The original model misses the same ones, so this is the model's limit, not my compression.</p>
-<p class="cap">Tested with GPTQ v1 to ~11k tokens (7.8 GB peak). With 8k tokens of unrelated text in front, the math test (GSM8K) went from 16/20 to 13/20 on a small sample.</p>
+<p><b>Fitting is not the same as remembering.</b> I hid a passphrase in long text and asked for it back, 20 times per position. The model finds it when it is up to ~2.5k tokens before the question. At ~3.5k tokens back it finds 1 or 2 of 20, and further back none. A fact near the end is always found, also in an 8k text. The original model reaches further (9 of 20 at ~3.5k back), so this is partly the model's limit and partly my compression: most likely the 4-bit weights, not the smaller cache.</p>
+<p class="cap">Tested with SVDQ and GPTQ v1 on texts of 2k to 8k tokens; the two differ little. With unrelated text in front, the math test (GSM8K, 100 problems) went from 88 to 86 at ~4k tokens and to 79 at ~8k with SVDQ, and from 88 to 88 and 83 with GPTQ v1. <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#recall-in-long-prompts">Full table</a>.</p>
 </div>
 </section>
 
@@ -608,7 +608,7 @@ python tools/flung "..." --kv-fp8                        # 1 GB less GPU memory,
 <li><b>It won't copy the original word for word.</b> Tiny rounding differences add up, so left to run on its own it can phrase an answer differently. The 8-bit version stays closer for longer.</li>
 <li><b>Speed varies</b> from question to question, because some blocks settle sooner than others.</li>
 <li><b>The longest-text figures are estimates</b> (~6.9k tokens with the 8-bit cache, ~3.4k with the 16-bit one), worked out between measured points.</li>
-<li><b>It reliably remembers about 4k tokens.</b> Longer texts run, but the model (the original too) mostly uses only the last few thousand tokens.</li>
+<li><b>It reliably uses only the last ~2.5k tokens.</b> Longer texts run, but a fact further back is often missed. The original model reaches about 3k, so part of this is my compression.</li>
 <li><b>Converting it yourself needs memory:</b> about 7.2 GB of RAM at peak, so a 16 GB computer is enough.</li>
 </ul>
 </section>

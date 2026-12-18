@@ -1,0 +1,80 @@
+{"size": 4000, "place": "start", "trial": 0, "grade": "exact", "reply": "SADDLE-62", "want": "SADDLE-62"}
+{"size": 4000, "place": "start", "trial": 1, "grade": "exact", "reply": "MARBLE-70", "want": "MARBLE-70"}
+{"size": 4000, "place": "start", "trial": 2, "grade": "missed", "reply": "Thephrase is not mentioned in the text above.", "want": "COMET-83"}
+{"size": 4000, "place": "start", "trial": 3, "grade": "exact", "reply": "FALCON-82", "want": "FALCON-82"}
+{"size": 4000, "place": "start", "trial": 4, "grade": "exact", "reply": "JUNIPER-93", "want": "JUNIPER-93"}
+{"size": 4000, "place": "start", "trial": 5, "grade": "missed", "reply": "The phrase mentioned is not provided in the text.", "want": "MAGNOLIA-66"}
+{"size": 4000, "place": "start", "trial": 6, "grade": "missed", "reply": "There is no passphrase mentioned in the text above.", "want": "VELVET-10"}
+{"size": 4000, "place": "start", "trial": 7, "grade": "exact", "reply": "PEBBLE-93", "want": "PEBBLE-93"}
+{"size": 4000, "place": "start", "trial": 8, "grade": "missed", "reply": "There is no specific phrase mentioned in the text above.", "want": "BEACON-24"}
+{"size": 4000, "place": "start", "trial": 9, "grade": "missed", "reply": "Thephrase is not mentioned in the provided text.", "want": "HARBOR-76"}
+{"size": 4000, "place": "start", "trial": 10, "grade": "exact", "reply": "LANTERN-14", "want": "LANTERN-14"}
+{"size": 4000, "place": "start", "trial": 11, "grade": "missed", "reply": "Thephrase is not mentioned in the provided text.", "want": "FALCON-56"}
+{"size": 4000, "place": "start", "trial": 12, "grade": "missed", "reply": "Thephrase is not mentioned in the text above.", "want": "LANTERN-12"}
+{"size": 4000, "place": "start", "trial": 13, "grade": "missed", "reply": "The passphrase is not mentioned in the text above.", "want": "ANCHOR-25"}
+{"size": 4000, "place": "start", "trial": 14, "grade": "missed", "reply": "There is no passphrase mentioned in the text above.", "want": "MAGNOLIA-36"}
+{"size": 4000, "place": "start", "trial": 15, "grade": "missed", "reply": "There is no passphrase mentioned in the text above.", "want": "BEACON-27"}
+{"size": 4000, "place": "start", "trial": 16, "grade": "exact", "reply": "MEADOW-31", "want": "MEADOW-31"}
+{"size": 4000, "place": "start", "trial": 17, "grade": "exact", "reply": "COMET-88", "want": "COMET-88"}
+{"size": 4000, "place": "start", "trial": 18, "grade": "missed", "reply": "There is no passphrase mentioned in the text above.", "want": "JUNIPER-90"}
+{"size": 4000, "place": "start", "trial": 19, "grade": "exact", "reply": "VELVET-24", "want": "VELVET-24"}
+{"size": 4000, "place": "multi", "trial": 0, "grade": "exact", "reply": "THISTLE-35", "want": "THISTLE-35"}
+{"size": 4000, "place": "multi", "trial": 1, "grade": "exact", "reply": "WILLOW-76", "want": "WILLOW-76"}
+{"size": 4000, "place": "multi", "trial": 2, "grade": "exact", "reply": "ORCHID-40", "want": "ORCHID-40"}
+{"size": 4000, "place": "multi", "trial": 3, "grade": "exact", "reply": "MARBLE-11", "want": "MARBLE-11"}
+{"size": 4000, "place": "multi", "trial": 4, "grade": "exact", "reply": "FALCON-93", "want": "FALCON-93"}
+{"size": 4000, "place": "multi", "trial": 5, "grade": "exact", "reply": "VELVET-64", "want": "VELVET-64"}
+{"size": 4000, "place": "multi", "trial": 6, "grade": "exact", "reply": "COPPER-14", "want": "COPPER-14"}
+{"size": 4000, "place": "multi", "trial": 7, "grade": "exact", "reply": "ANCHOR-86", "want": "ANCHOR-86"}
+{"size": 4000, "place": "multi", "trial": 8, "grade": "exact", "reply": "HARBOR-36", "want": "HARBOR-36"}
+{"size": 4000, "place": "multi", "trial": 9, "grade": "exact", "reply": "CINDER-65", "want": "CINDER-65"}
+{"size": 4000, "place": "multi", "trial": 10, "grade": "exact", "reply": "COPPER-19", "want": "COPPER-19"}
+{"size": 4000, "place": "multi", "trial": 11, "grade": "exact", "reply": "COMET-84", "want": "COMET-84"}
+{"size": 4000, "place": "multi", "trial": 12, "grade": "exact", "reply": "COMET-78", "want": "COMET-78"}
+{"size": 4000, "place": "multi", "trial": 13, "grade": "misspelled", "reply": "LANTERNIA14", "want": "LANTERN-14"}
+{"size": 4000, "place": "multi", "trial": 14, "grade": "exact", "reply": "ANCHOR-15", "want": "ANCHOR-15"}
+{"size": 4000, "place": "multi", "trial": 15, "grade": "exact", "reply": "ANCHOR-37", "want": "ANCHOR-37"}
+{"size": 4000, "place": "multi", "trial": 16, "grade": "misspelled", "reply": "PARBBLE-32", "want": "PEBBLE-32"}
+{"size": 4000, "place": "multi", "trial": 17, "grade": "exact", "reply": "LANTERN-62", "want": "LANTERN-62"}
+{"size": 4000, "place": "multi", "trial": 18, "grade": "exact", "reply": "LANTERN-54", "want": "LANTERN-54"}
+{"size": 4000, "place": "multi", "trial": 19, "grade": "exact", "reply": "ANCHOR-75", "want": "ANCHOR-75"}
+{"size": 6000, "place": "middle", "trial": 0, "grade": "missed", "reply": "Thephrase is not mentioned in the provided text.", "want": "TIMBER-62"}
+{"size": 6000, "place": "middle", "trial": 1, "grade": "exact", "reply": "PEBBLE-93", "want": "PEBBLE-93"}
+{"size": 6000, "place": "middle", "trial": 2, "grade": "exact", "reply": "BEACON-96", "want": "BEACON-96"}
+{"size": 6000, "place": "middle", "trial": 3, "grade": "exact", "reply": "LANTERN-43", "want": "LANTERN-43"}
+{"size": 6000, "place": "middle", "trial": 4, "grade": "exact", "reply": "MEADOW-11", "want": "MEADOW-11"}
+{"size": 6000, "place": "middle", "trial": 5, "grade": "exact", "reply": "TIMBER-39", "want": "TIMBER-39"}
+{"size": 6000, "place": "middle", "trial": 6, "grade": "exact", "reply": "SADDLE-74", "want": "SADDLE-74"}
+{"size": 6000, "place": "middle", "trial": 7, "grade": "exact", "reply": "COPPER-63", "want": "COPPER-63"}
+{"size": 6000, "place": "middle", "trial": 8, "grade": "missed", "reply": "There is no passphrase mentioned in the text above.", "want": "MEADOW-76"}
+{"size": 6000, "place": "middle", "trial": 9, "grade": "exact", "reply": "TIMBER-58", "want": "TIMBER-58"}
+{"size": 6000, "place": "middle", "trial": 10, "grade": "exact", "reply": "WILLOW-59", "want": "WILLOW-59"}
+{"size": 6000, "place": "middle", "trial": 11, "grade": "missed", "reply": "Thephrase is not mentioned in the provided text.", "want": "GRANITE-14"}
+{"size": 6000, "place": "middle", "trial": 12, "grade": "exact", "reply": "HARBOR-61", "want": "HARBOR-61"}
+{"size": 6000, "place": "middle", "trial": 13, "grade": "exact", "reply": "The passphrase is WILLOW-97.", "want": "WILLOW-97"}
+{"size": 6000, "place": "middle", "trial": 14, "grade": "exact", "reply": "The secret passphrase is COPPER-33.", "want": "COPPER-33"}
+{"size": 6000, "place": "middle", "trial": 15, "grade": "exact", "reply": "GRANITE-54", "want": "GRANITE-54"}
+{"size": 6000, "place": "middle", "trial": 16, "grade": "exact", "reply": "WILLOW-78", "want": "WILLOW-78"}
+{"size": 6000, "place": "middle", "trial": 17, "grade": "exact", "reply": "COMET-61", "want": "COMET-61"}
+{"size": 6000, "place": "middle", "trial": 18, "grade": "exact", "reply": "ANCHOR-34", "want": "ANCHOR-34"}
+{"size": 6000, "place": "middle", "trial": 19, "grade": "missed", "reply": "There is no passphrase mentioned in the text above.", "want": "THISTLE-51"}
+{"size": 3000, "place": "start", "trial": 0, "grade": "exact", "reply": "VELVET-36", "want": "VELVET-36"}
+{"size": 3000, "place": "start", "trial": 1, "grade": "exact", "reply": "SADDLE-17", "want": "SADDLE-17"}
+{"size": 3000, "place": "start", "trial": 2, "grade": "exact", "reply": "MAGNOLIA-69", "want": "MAGNOLIA-69"}
+{"size": 3000, "place": "start", "trial": 3, "grade": "exact", "reply": "SADDLE-78", "want": "SADDLE-78"}
+{"size": 3000, "place": "start", "trial": 4, "grade": "exact", "reply": "MARBLE-39", "want": "MARBLE-39"}
+{"size": 3000, "place": "start", "trial": 5, "grade": "exact", "reply": "SADDLE-12", "want": "SADDLE-12"}
+{"size": 3000, "place": "start", "trial": 6, "grade": "exact", "reply": "ORCHID-99", "want": "ORCHID-99"}
+{"size": 3000, "place": "start", "trial": 7, "grade": "missed", "reply": "Thephrase is not mentioned in the provided text.", "want": "HARBOR-87"}
+{"size": 3000, "place": "start", "trial": 8, "grade": "exact", "reply": "FALCON-51", "want": "FALCON-51"}
+{"size": 3000, "place": "start", "trial": 9, "grade": "misspelled", "reply": "PEEBBLE-21", "want": "PEBBLE-21"}
+{"size": 3000, "place": "start", "trial": 10, "grade": "exact", "reply": "BEACON-67", "want": "BEACON-67"}
+{"size": 3000, "place": "start", "trial": 11, "grade": "exact", "reply": "COMET-95", "want": "COMET-95"}
+{"size": 3000, "place": "start", "trial": 12, "grade": "misspelled", "reply": "PEEBBLE-42", "want": "PEBBLE-42"}
+{"size": 3000, "place": "start", "trial": 13, "grade": "exact", "reply": "WILLOW-52", "want": "WILLOW-52"}
+{"size": 3000, "place": "start", "trial": 14, "grade": "exact", "reply": "JUNIPER-89", "want": "JUNIPER-89"}
+{"size": 3000, "place": "start", "trial": 15, "grade": "exact", "reply": "ANCHOR-38", "want": "ANCHOR-38"}
+{"size": 3000, "place": "start", "trial": 16, "grade": "exact", "reply": "JUNIPER-62", "want": "JUNIPER-62"}
+{"size": 3000, "place": "start", "trial": 17, "grade": "misspelled", "reply": "PEEBBLE-14", "want": "PEBBLE-14"}
+{"size": 3000, "place": "start", "trial": 18, "grade": "exact", "reply": "CINDER-87", "want": "CINDER-87"}
+{"size": 3000, "place": "start", "trial": 19, "grade": "exact", "reply": "HARBOR-92", "want": "HARBOR-92"}

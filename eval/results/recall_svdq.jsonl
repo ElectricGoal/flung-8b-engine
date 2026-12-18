@@ -1,0 +1,480 @@
+{"size": 2000, "place": "start", "trial": 0, "grade": "exact", "reply": "MEADOW-95", "want": "MEADOW-95", "prompt_tokens": 1934, "prefill_ms": 405.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 1, "grade": "exact", "reply": "HARBOR-54", "want": "HARBOR-54", "prompt_tokens": 1909, "prefill_ms": 386.9, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 2, "grade": "exact", "reply": "MARBLE-42", "want": "MARBLE-42", "prompt_tokens": 1921, "prefill_ms": 424.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 3, "grade": "exact", "reply": "VELVET-64", "want": "VELVET-64", "prompt_tokens": 1918, "prefill_ms": 408.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 4, "grade": "exact", "reply": "PEBBLE-73", "want": "PEBBLE-73", "prompt_tokens": 1942, "prefill_ms": 418.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 5, "grade": "exact", "reply": "WILLOW-95", "want": "WILLOW-95", "prompt_tokens": 1891, "prefill_ms": 405.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 6, "grade": "exact", "reply": "WILLOW-75", "want": "WILLOW-75", "prompt_tokens": 1905, "prefill_ms": 406.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 7, "grade": "exact", "reply": "LANTERN-70", "want": "LANTERN-70", "prompt_tokens": 1927, "prefill_ms": 436.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 8, "grade": "exact", "reply": "PEBBLE-25", "want": "PEBBLE-25", "prompt_tokens": 1935, "prefill_ms": 446.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 9, "grade": "exact", "reply": "THISTLE-96", "want": "THISTLE-96", "prompt_tokens": 1924, "prefill_ms": 445.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 10, "grade": "exact", "reply": "HARBOR-23", "want": "HARBOR-23", "prompt_tokens": 1935, "prefill_ms": 440.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 11, "grade": "exact", "reply": "TIMBER-79", "want": "TIMBER-79", "prompt_tokens": 1915, "prefill_ms": 423.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 12, "grade": "exact", "reply": "MARBLE-20", "want": "MARBLE-20", "prompt_tokens": 1892, "prefill_ms": 408.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 13, "grade": "exact", "reply": "ORCHID-40", "want": "ORCHID-40", "prompt_tokens": 1918, "prefill_ms": 398.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 14, "grade": "exact", "reply": "VELVET-87", "want": "VELVET-87", "prompt_tokens": 1933, "prefill_ms": 423.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 15, "grade": "exact", "reply": "ANCHOR-64", "want": "ANCHOR-64", "prompt_tokens": 1922, "prefill_ms": 423.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 16, "grade": "exact", "reply": "THISTLE-92", "want": "THISTLE-92", "prompt_tokens": 1869, "prefill_ms": 419.4, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 17, "grade": "exact", "reply": "ANCHOR-35", "want": "ANCHOR-35", "prompt_tokens": 1939, "prefill_ms": 448.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 18, "grade": "exact", "reply": "BEACON-19", "want": "BEACON-19", "prompt_tokens": 1925, "prefill_ms": 453.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "start", "trial": 19, "grade": "exact", "reply": "VELVET-86", "want": "VELVET-86", "prompt_tokens": 1935, "prefill_ms": 458.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 0, "grade": "exact", "reply": "BEACON-74", "want": "BEACON-74", "prompt_tokens": 1877, "prefill_ms": 425.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 1, "grade": "exact", "reply": "BEACON-38", "want": "BEACON-38", "prompt_tokens": 1933, "prefill_ms": 454.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 2, "grade": "exact", "reply": "ANCHOR-89", "want": "ANCHOR-89", "prompt_tokens": 1927, "prefill_ms": 461.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 3, "grade": "exact", "reply": "BEACON-73", "want": "BEACON-73", "prompt_tokens": 1942, "prefill_ms": 457.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 4, "grade": "exact", "reply": "TIMBER-46", "want": "TIMBER-46", "prompt_tokens": 1937, "prefill_ms": 461.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 5, "grade": "exact", "reply": "GRANITE-11", "want": "GRANITE-11", "prompt_tokens": 1918, "prefill_ms": 426.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 6, "grade": "exact", "reply": "VELVET-54", "want": "VELVET-54", "prompt_tokens": 1948, "prefill_ms": 467.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 7, "grade": "exact", "reply": "BEACON-11", "want": "BEACON-11", "prompt_tokens": 1839, "prefill_ms": 430.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 8, "grade": "exact", "reply": "FALCON-31", "want": "FALCON-31", "prompt_tokens": 1885, "prefill_ms": 432.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 9, "grade": "exact", "reply": "MARBLE-66", "want": "MARBLE-66", "prompt_tokens": 1930, "prefill_ms": 461.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 10, "grade": "exact", "reply": "SADDLE-64", "want": "SADDLE-64", "prompt_tokens": 1905, "prefill_ms": 438.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 11, "grade": "exact", "reply": "PEBBLE-48", "want": "PEBBLE-48", "prompt_tokens": 1880, "prefill_ms": 432.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 12, "grade": "exact", "reply": "JUNIPER-68", "want": "JUNIPER-68", "prompt_tokens": 1939, "prefill_ms": 463.6, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 13, "grade": "exact", "reply": "BEACON-93", "want": "BEACON-93", "prompt_tokens": 1922, "prefill_ms": 459.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 14, "grade": "exact", "reply": "GRANITE-69", "want": "GRANITE-69", "prompt_tokens": 1905, "prefill_ms": 439.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 15, "grade": "exact", "reply": "THISTLE-66", "want": "THISTLE-66", "prompt_tokens": 1914, "prefill_ms": 436.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 16, "grade": "exact", "reply": "LANTERN-38", "want": "LANTERN-38", "prompt_tokens": 1911, "prefill_ms": 436.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 17, "grade": "exact", "reply": "GRANITE-25", "want": "GRANITE-25", "prompt_tokens": 1877, "prefill_ms": 433.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 18, "grade": "exact", "reply": "JUNIPER-34", "want": "JUNIPER-34", "prompt_tokens": 1900, "prefill_ms": 437.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "middle", "trial": 19, "grade": "exact", "reply": "HARBOR-23", "want": "HARBOR-23", "prompt_tokens": 1874, "prefill_ms": 438.4, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 0, "grade": "exact", "reply": "MARBLE-81", "want": "MARBLE-81", "prompt_tokens": 1889, "prefill_ms": 437.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 1, "grade": "exact", "reply": "FALCON-49", "want": "FALCON-49", "prompt_tokens": 1926, "prefill_ms": 473.6, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 2, "grade": "exact", "reply": "SADDLE-72", "want": "SADDLE-72", "prompt_tokens": 1841, "prefill_ms": 430.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 3, "grade": "exact", "reply": "MARBLE-27", "want": "MARBLE-27", "prompt_tokens": 1937, "prefill_ms": 471.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 4, "grade": "exact", "reply": "BEACON-53", "want": "BEACON-53", "prompt_tokens": 1905, "prefill_ms": 435.6, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 5, "grade": "exact", "reply": "BEACON-89", "want": "BEACON-89", "prompt_tokens": 1887, "prefill_ms": 440.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 6, "grade": "exact", "reply": "MEADOW-60", "want": "MEADOW-60", "prompt_tokens": 1939, "prefill_ms": 477.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 7, "grade": "exact", "reply": "MAGNOLIA-58", "want": "MAGNOLIA-58", "prompt_tokens": 1903, "prefill_ms": 440.9, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 8, "grade": "exact", "reply": "CINDER-39", "want": "CINDER-39", "prompt_tokens": 1895, "prefill_ms": 441.4, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 9, "grade": "exact", "reply": "ORCHID-97", "want": "ORCHID-97", "prompt_tokens": 1926, "prefill_ms": 470.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 10, "grade": "exact", "reply": "MAGNOLIA-57", "want": "MAGNOLIA-57", "prompt_tokens": 1892, "prefill_ms": 404.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 11, "grade": "exact", "reply": "JUNIPER-75", "want": "JUNIPER-75", "prompt_tokens": 1942, "prefill_ms": 431.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 12, "grade": "exact", "reply": "HARBOR-55", "want": "HARBOR-55", "prompt_tokens": 1892, "prefill_ms": 404.4, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 13, "grade": "exact", "reply": "LANTERN-70", "want": "LANTERN-70", "prompt_tokens": 1890, "prefill_ms": 404.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 14, "grade": "exact", "reply": "COMET-44", "want": "COMET-44", "prompt_tokens": 1925, "prefill_ms": 432.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 15, "grade": "exact", "reply": "HARBOR-58", "want": "HARBOR-58", "prompt_tokens": 1937, "prefill_ms": 430.2, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 16, "grade": "exact", "reply": "CINDER-68", "want": "CINDER-68", "prompt_tokens": 1850, "prefill_ms": 402.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 17, "grade": "exact", "reply": "TIMBER-89", "want": "TIMBER-89", "prompt_tokens": 1939, "prefill_ms": 433.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 18, "grade": "exact", "reply": "TIMBER-34", "want": "TIMBER-34", "prompt_tokens": 1925, "prefill_ms": 435.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "end", "trial": 19, "grade": "misspelled", "reply": "VELELVET-69", "want": "VELVET-69", "prompt_tokens": 1884, "prefill_ms": 406.8, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 0, "grade": "exact", "reply": "ANCHOR-58", "want": "ANCHOR-58", "prompt_tokens": 1989, "prefill_ms": 435.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 1, "grade": "exact", "reply": "ORCHID-15", "want": "ORCHID-15", "prompt_tokens": 1993, "prefill_ms": 435.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 2, "grade": "exact", "reply": "SADDLE-69", "want": "SADDLE-69", "prompt_tokens": 1962, "prefill_ms": 435.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 3, "grade": "exact", "reply": "MARBLE-74", "want": "MARBLE-74", "prompt_tokens": 1941, "prefill_ms": 432.4, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 4, "grade": "exact", "reply": "COMET-88", "want": "COMET-88", "prompt_tokens": 1941, "prefill_ms": 432.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 5, "grade": "exact", "reply": "THISTLE-13", "want": "THISTLE-13", "prompt_tokens": 1928, "prefill_ms": 434.6, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 6, "grade": "exact", "reply": "GRANITE-86", "want": "GRANITE-86", "prompt_tokens": 1937, "prefill_ms": 481.9, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 7, "grade": "exact", "reply": "The passphrase for the west gate is CINDER-20.", "want": "CINDER-20", "prompt_tokens": 1971, "prefill_ms": 475.6, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 8, "grade": "exact", "reply": "THISTLE-41", "want": "THISTLE-41", "prompt_tokens": 1974, "prefill_ms": 470.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 9, "grade": "exact", "reply": "CINDER-73", "want": "CINDER-73", "prompt_tokens": 1993, "prefill_ms": 441.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 10, "grade": "exact", "reply": "LANTERN-81", "want": "LANTERN-81", "prompt_tokens": 1969, "prefill_ms": 483.1, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 11, "grade": "exact", "reply": "LANTERN-27", "want": "LANTERN-27", "prompt_tokens": 1962, "prefill_ms": 487.9, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 12, "grade": "exact", "reply": "WILLOW-72", "want": "WILLOW-72", "prompt_tokens": 1949, "prefill_ms": 478.0, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 13, "grade": "exact", "reply": "HARBOR-90", "want": "HARBOR-90", "prompt_tokens": 1937, "prefill_ms": 437.5, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 14, "grade": "exact", "reply": "COPPER-29", "want": "COPPER-29", "prompt_tokens": 1929, "prefill_ms": 434.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 15, "grade": "exact", "reply": "COPPER-57", "want": "COPPER-57", "prompt_tokens": 1991, "prefill_ms": 481.3, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 16, "grade": "exact", "reply": "WILLOW-39", "want": "WILLOW-39", "prompt_tokens": 1999, "prefill_ms": 493.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 17, "grade": "exact", "reply": "MAGNOLIA-18", "want": "MAGNOLIA-18", "prompt_tokens": 1946, "prefill_ms": 480.9, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 18, "grade": "exact", "reply": "LANTERN-42", "want": "LANTERN-42", "prompt_tokens": 1972, "prefill_ms": 481.7, "peak_vram_mb": 6158}
+{"size": 2000, "place": "multi", "trial": 19, "grade": "exact", "reply": "MEADOW-10", "want": "MEADOW-10", "prompt_tokens": 1965, "prefill_ms": 482.6, "peak_vram_mb": 6158}
+{"size": 3000, "place": "start", "trial": 0, "grade": "exact", "reply": "VELVET-36", "want": "VELVET-36", "prompt_tokens": 2922, "prefill_ms": 647.4, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 1, "grade": "exact", "reply": "SADDLE-17", "want": "SADDLE-17", "prompt_tokens": 2895, "prefill_ms": 704.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 2, "grade": "exact", "reply": "MAGNOLIA-69", "want": "MAGNOLIA-69", "prompt_tokens": 2885, "prefill_ms": 737.4, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 3, "grade": "exact", "reply": "SADDLE-78", "want": "SADDLE-78", "prompt_tokens": 2925, "prefill_ms": 710.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 4, "grade": "exact", "reply": "MARBLE-39", "want": "MARBLE-39", "prompt_tokens": 2883, "prefill_ms": 666.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 5, "grade": "exact", "reply": "secret passphrase is SADDLE-12.", "want": "SADDLE-12", "prompt_tokens": 2865, "prefill_ms": 664.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 6, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text provided.", "want": "ORCHID-99", "prompt_tokens": 2909, "prefill_ms": 669.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 7, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text so I cannot answer.", "want": "HARBOR-87", "prompt_tokens": 2916, "prefill_ms": 668.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 8, "grade": "exact", "reply": "The passphrase is FALCON-51", "want": "FALCON-51", "prompt_tokens": 2890, "prefill_ms": 706.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 9, "grade": "misspelled", "reply": "PEEBBLE-21", "want": "PEBBLE-21", "prompt_tokens": 2872, "prefill_ms": 662.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 10, "grade": "exact", "reply": "The passphrase is BEACON-67", "want": "BEACON-67", "prompt_tokens": 2910, "prefill_ms": 672.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 11, "grade": "exact", "reply": "COMET-95", "want": "COMET-95", "prompt_tokens": 2894, "prefill_ms": 743.4, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 12, "grade": "exact", "reply": "PEBBLE-42", "want": "PEBBLE-42", "prompt_tokens": 2884, "prefill_ms": 669.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 13, "grade": "exact", "reply": "WILLOW-52", "want": "WILLOW-52", "prompt_tokens": 2914, "prefill_ms": 673.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 14, "grade": "exact", "reply": "JUNIPER-89", "want": "JUNIPER-89", "prompt_tokens": 2905, "prefill_ms": 749.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 15, "grade": "exact", "reply": "ANCHOR-38", "want": "ANCHOR-38", "prompt_tokens": 2890, "prefill_ms": 750.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 16, "grade": "exact", "reply": "JUNIPER-62", "want": "JUNIPER-62", "prompt_tokens": 2840, "prefill_ms": 746.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 17, "grade": "misspelled", "reply": "PEEBBLE-14", "want": "PEBBLE-14", "prompt_tokens": 2909, "prefill_ms": 746.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 18, "grade": "exact", "reply": "CINDER-87", "want": "CINDER-87", "prompt_tokens": 2879, "prefill_ms": 754.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "start", "trial": 19, "grade": "exact", "reply": "HARBOR-92", "want": "HARBOR-92", "prompt_tokens": 2837, "prefill_ms": 728.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 0, "grade": "exact", "reply": "GRANITE-86", "want": "GRANITE-86", "prompt_tokens": 2916, "prefill_ms": 759.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 1, "grade": "exact", "reply": "COPPER-58", "want": "COPPER-58", "prompt_tokens": 2899, "prefill_ms": 741.7, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 2, "grade": "exact", "reply": "TIMBER-94", "want": "TIMBER-94", "prompt_tokens": 2917, "prefill_ms": 759.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 3, "grade": "misspelled", "reply": "VELELVET-47", "want": "VELVET-47", "prompt_tokens": 2887, "prefill_ms": 752.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 4, "grade": "exact", "reply": "PEBBLE-91", "want": "PEBBLE-91", "prompt_tokens": 2862, "prefill_ms": 760.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 5, "grade": "exact", "reply": "LANTERN-80", "want": "LANTERN-80", "prompt_tokens": 2904, "prefill_ms": 755.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 6, "grade": "exact", "reply": "ANCHOR-77", "want": "ANCHOR-77", "prompt_tokens": 2894, "prefill_ms": 752.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 7, "grade": "misspelled", "reply": "PEBBBLE-14", "want": "PEBBLE-14", "prompt_tokens": 2884, "prefill_ms": 754.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 8, "grade": "exact", "reply": "TIMBER-46", "want": "TIMBER-46", "prompt_tokens": 2871, "prefill_ms": 750.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 9, "grade": "exact", "reply": "COMET-88", "want": "COMET-88", "prompt_tokens": 2895, "prefill_ms": 770.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 10, "grade": "exact", "reply": "SADDLE-11", "want": "SADDLE-11", "prompt_tokens": 2901, "prefill_ms": 738.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 11, "grade": "exact", "reply": "MEADOW-76", "want": "MEADOW-76", "prompt_tokens": 2899, "prefill_ms": 765.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 12, "grade": "exact", "reply": "CINDER-85", "want": "CINDER-85", "prompt_tokens": 2897, "prefill_ms": 759.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 13, "grade": "exact", "reply": "GRANITE-78", "want": "GRANITE-78", "prompt_tokens": 2919, "prefill_ms": 675.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 14, "grade": "exact", "reply": "SADDLE-57", "want": "SADDLE-57", "prompt_tokens": 2906, "prefill_ms": 687.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 15, "grade": "exact", "reply": "ANCHOR-47", "want": "ANCHOR-47", "prompt_tokens": 2922, "prefill_ms": 676.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 16, "grade": "exact", "reply": "ANCHOR-21", "want": "ANCHOR-21", "prompt_tokens": 2891, "prefill_ms": 677.4, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 17, "grade": "exact", "reply": "THISTLE-17", "want": "THISTLE-17", "prompt_tokens": 2921, "prefill_ms": 674.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 18, "grade": "exact", "reply": "VELVET-35", "want": "VELVET-35", "prompt_tokens": 2912, "prefill_ms": 674.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "middle", "trial": 19, "grade": "exact", "reply": "TIMBER-43", "want": "TIMBER-43", "prompt_tokens": 2869, "prefill_ms": 681.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 0, "grade": "exact", "reply": "COMET-78", "want": "COMET-78", "prompt_tokens": 2890, "prefill_ms": 767.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 1, "grade": "exact", "reply": "CINDER-89", "want": "CINDER-89", "prompt_tokens": 2886, "prefill_ms": 777.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 2, "grade": "exact", "reply": "COMET-75", "want": "COMET-75", "prompt_tokens": 2868, "prefill_ms": 752.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 3, "grade": "misspelled", "reply": "VELELVET-69", "want": "VELVET-69", "prompt_tokens": 2907, "prefill_ms": 718.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 4, "grade": "exact", "reply": "COMET-76", "want": "COMET-76", "prompt_tokens": 2911, "prefill_ms": 711.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 5, "grade": "exact", "reply": "VELVET-13", "want": "VELVET-13", "prompt_tokens": 2893, "prefill_ms": 681.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 6, "grade": "exact", "reply": "ORCHID-81", "want": "ORCHID-81", "prompt_tokens": 2925, "prefill_ms": 731.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 7, "grade": "exact", "reply": "PEBBLE-63", "want": "PEBBLE-63", "prompt_tokens": 2914, "prefill_ms": 754.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 8, "grade": "exact", "reply": "MARBLE-58", "want": "MARBLE-58", "prompt_tokens": 2906, "prefill_ms": 768.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 9, "grade": "exact", "reply": "LANTERN-30", "want": "LANTERN-30", "prompt_tokens": 2894, "prefill_ms": 766.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 10, "grade": "exact", "reply": "ORCHID-68", "want": "ORCHID-68", "prompt_tokens": 2865, "prefill_ms": 721.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 11, "grade": "exact", "reply": "MEADOW-45", "want": "MEADOW-45", "prompt_tokens": 2872, "prefill_ms": 680.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 12, "grade": "exact", "reply": "LANTERN-43", "want": "LANTERN-43", "prompt_tokens": 2918, "prefill_ms": 771.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 13, "grade": "exact", "reply": "HARBOR-90", "want": "HARBOR-90", "prompt_tokens": 2905, "prefill_ms": 752.9, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 14, "grade": "exact", "reply": "BEACON-57", "want": "BEACON-57", "prompt_tokens": 2860, "prefill_ms": 767.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 15, "grade": "exact", "reply": "TIMBER-70", "want": "TIMBER-70", "prompt_tokens": 2856, "prefill_ms": 770.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 16, "grade": "exact", "reply": "GRANITE-99", "want": "GRANITE-99", "prompt_tokens": 2899, "prefill_ms": 769.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 17, "grade": "exact", "reply": "HARBOR-12", "want": "HARBOR-12", "prompt_tokens": 2874, "prefill_ms": 780.2, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 18, "grade": "exact", "reply": "ORCHID-16", "want": "ORCHID-16", "prompt_tokens": 2902, "prefill_ms": 775.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "end", "trial": 19, "grade": "exact", "reply": "COMET-37", "want": "COMET-37", "prompt_tokens": 2895, "prefill_ms": 777.5, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 0, "grade": "exact", "reply": "MEADOW-69", "want": "MEADOW-69", "prompt_tokens": 2926, "prefill_ms": 771.7, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 1, "grade": "exact", "reply": "LANTERN-84", "want": "LANTERN-84", "prompt_tokens": 2941, "prefill_ms": 767.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 2, "grade": "exact", "reply": "VELVET-82", "want": "VELVET-82", "prompt_tokens": 2933, "prefill_ms": 774.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 3, "grade": "exact", "reply": "PEBBLE-29", "want": "PEBBLE-29", "prompt_tokens": 2914, "prefill_ms": 771.7, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 4, "grade": "exact", "reply": "HARBOR-66", "want": "HARBOR-66", "prompt_tokens": 2857, "prefill_ms": 760.7, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 5, "grade": "wrong one", "reply": "THISTLE-84", "want": "COMET-85", "prompt_tokens": 2941, "prefill_ms": 768.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 6, "grade": "exact", "reply": "MARBLE-15", "want": "MARBLE-15", "prompt_tokens": 2950, "prefill_ms": 809.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 7, "grade": "exact", "reply": "BEACON-80", "want": "BEACON-80", "prompt_tokens": 2913, "prefill_ms": 708.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 8, "grade": "misspelled", "reply": "COPITE-98", "want": "COPPER-98", "prompt_tokens": 2970, "prefill_ms": 712.4, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 9, "grade": "misspelled", "reply": "BCHID-41", "want": "ORCHID-41", "prompt_tokens": 2955, "prefill_ms": 709.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 10, "grade": "exact", "reply": "TIMBER-36", "want": "TIMBER-36", "prompt_tokens": 2973, "prefill_ms": 711.3, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 11, "grade": "exact", "reply": "MARBLE-52", "want": "MARBLE-52", "prompt_tokens": 2935, "prefill_ms": 682.1, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 12, "grade": "exact", "reply": "CINDER-18", "want": "CINDER-18", "prompt_tokens": 2935, "prefill_ms": 693.0, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 13, "grade": "exact", "reply": "PEBBLE-11", "want": "PEBBLE-11", "prompt_tokens": 2948, "prefill_ms": 814.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 14, "grade": "exact", "reply": "PEBBLE-59", "want": "PEBBLE-59", "prompt_tokens": 2961, "prefill_ms": 804.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 15, "grade": "exact", "reply": "PEBBLE-42", "want": "PEBBLE-42", "prompt_tokens": 2963, "prefill_ms": 708.4, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 16, "grade": "exact", "reply": "CINDER-89", "want": "CINDER-89", "prompt_tokens": 2895, "prefill_ms": 754.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 17, "grade": "missed", "reply": "MAGNOLIA-46", "want": "MEADOW-45", "prompt_tokens": 2938, "prefill_ms": 769.8, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 18, "grade": "exact", "reply": "SADDLE-20", "want": "SADDLE-20", "prompt_tokens": 2888, "prefill_ms": 770.6, "peak_vram_mb": 6393}
+{"size": 3000, "place": "multi", "trial": 19, "grade": "exact", "reply": "ANCHOR-17", "want": "ANCHOR-17", "prompt_tokens": 2932, "prefill_ms": 782.9, "peak_vram_mb": 6393}
+{"size": 4000, "place": "start", "trial": 0, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "SADDLE-62", "prompt_tokens": 3838, "prefill_ms": 920.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 1, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "MARBLE-70", "prompt_tokens": 3852, "prefill_ms": 1079.1, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 2, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COMET-83", "prompt_tokens": 3898, "prefill_ms": 1103.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not mentioned in the text.", "want": "FALCON-82", "prompt_tokens": 3872, "prefill_ms": 1089.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 4, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "JUNIPER-93", "prompt_tokens": 3880, "prefill_ms": 1072.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MAGNOLIA-66", "prompt_tokens": 3890, "prefill_ms": 1091.1, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 6, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "VELVET-10", "prompt_tokens": 3895, "prefill_ms": 1103.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 7, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "PEBBLE-93", "prompt_tokens": 3863, "prefill_ms": 1047.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-24", "prompt_tokens": 3900, "prefill_ms": 1120.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 9, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "HARBOR-76", "prompt_tokens": 3910, "prefill_ms": 1127.7, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 10, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "LANTERN-14", "prompt_tokens": 3843, "prefill_ms": 1108.7, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 11, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "FALCON-56", "prompt_tokens": 3874, "prefill_ms": 1025.6, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 12, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "LANTERN-12", "prompt_tokens": 3889, "prefill_ms": 1039.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 13, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "ANCHOR-25", "prompt_tokens": 3886, "prefill_ms": 1122.1, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 14, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "MAGNOLIA-36", "prompt_tokens": 3849, "prefill_ms": 1114.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 15, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-27", "prompt_tokens": 3880, "prefill_ms": 1085.6, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 16, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MEADOW-31", "prompt_tokens": 3883, "prefill_ms": 972.4, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 17, "grade": "exact", "reply": "COMET-88", "want": "COMET-88", "prompt_tokens": 3815, "prefill_ms": 941.4, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 18, "grade": "missed", "reply": "The phrase \"phrasephrase\" is not mentioned in the text above.", "want": "JUNIPER-90", "prompt_tokens": 3904, "prefill_ms": 972.7, "peak_vram_mb": 6632}
+{"size": 4000, "place": "start", "trial": 19, "grade": "missed", "reply": "Thephrase mentioned in the text above is not specified and cannot be determined from the text.", "want": "VELVET-24", "prompt_tokens": 3871, "prefill_ms": 972.8, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 0, "grade": "exact", "reply": "HARBOR-61", "want": "HARBOR-61", "prompt_tokens": 3907, "prefill_ms": 979.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 1, "grade": "exact", "reply": "CINDER-90", "want": "CINDER-90", "prompt_tokens": 3893, "prefill_ms": 972.6, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 2, "grade": "exact", "reply": "HARBOR-51", "want": "HARBOR-51", "prompt_tokens": 3846, "prefill_ms": 972.4, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 3, "grade": "exact", "reply": "BEACON-82", "want": "BEACON-82", "prompt_tokens": 3826, "prefill_ms": 941.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 4, "grade": "exact", "reply": "PEBBLE-50", "want": "PEBBLE-50", "prompt_tokens": 3854, "prefill_ms": 971.4, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 5, "grade": "exact", "reply": "COPPER-86", "want": "COPPER-86", "prompt_tokens": 3903, "prefill_ms": 972.6, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 6, "grade": "exact", "reply": "LANTERN-28", "want": "LANTERN-28", "prompt_tokens": 3876, "prefill_ms": 972.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 7, "grade": "exact", "reply": "THISTLE-10", "want": "THISTLE-10", "prompt_tokens": 3876, "prefill_ms": 972.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 8, "grade": "exact", "reply": "GRANITE-65", "want": "GRANITE-65", "prompt_tokens": 3903, "prefill_ms": 971.8, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 9, "grade": "exact", "reply": "MARBLE-15", "want": "MARBLE-15", "prompt_tokens": 3911, "prefill_ms": 979.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 10, "grade": "exact", "reply": "CINDER-53", "want": "CINDER-53", "prompt_tokens": 3867, "prefill_ms": 972.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 11, "grade": "exact", "reply": "CINDER-61", "want": "CINDER-61", "prompt_tokens": 3896, "prefill_ms": 973.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 12, "grade": "exact", "reply": "MEADOW-94", "want": "MEADOW-94", "prompt_tokens": 3892, "prefill_ms": 973.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 13, "grade": "misspelled", "reply": "PEEBBLE-96", "want": "PEBBLE-96", "prompt_tokens": 3901, "prefill_ms": 1101.8, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 14, "grade": "exact", "reply": "COMET-25", "want": "COMET-25", "prompt_tokens": 3826, "prefill_ms": 1046.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 15, "grade": "exact", "reply": "VELVET-31", "want": "VELVET-31", "prompt_tokens": 3900, "prefill_ms": 976.7, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 16, "grade": "exact", "reply": "MARBLE-91", "want": "MARBLE-91", "prompt_tokens": 3895, "prefill_ms": 1033.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 17, "grade": "exact", "reply": "WILLOW-61", "want": "WILLOW-61", "prompt_tokens": 3900, "prefill_ms": 1102.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 18, "grade": "exact", "reply": "LANTERN-51", "want": "LANTERN-51", "prompt_tokens": 3898, "prefill_ms": 1079.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "middle", "trial": 19, "grade": "exact", "reply": "ANCHOR-91", "want": "ANCHOR-91", "prompt_tokens": 3859, "prefill_ms": 1081.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 0, "grade": "exact", "reply": "BEACON-17", "want": "BEACON-17", "prompt_tokens": 3837, "prefill_ms": 1104.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 1, "grade": "exact", "reply": "COPPER-48", "want": "COPPER-48", "prompt_tokens": 3826, "prefill_ms": 1058.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 2, "grade": "exact", "reply": "THISTLE-21", "want": "THISTLE-21", "prompt_tokens": 3908, "prefill_ms": 982.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 3, "grade": "exact", "reply": "MAGNOLIA-28", "want": "MAGNOLIA-28", "prompt_tokens": 3884, "prefill_ms": 974.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 4, "grade": "exact", "reply": "BEACON-25", "want": "BEACON-25", "prompt_tokens": 3884, "prefill_ms": 1031.1, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 5, "grade": "misspelled", "reply": "PEBLEBLE-37", "want": "PEBBLE-37", "prompt_tokens": 3908, "prefill_ms": 1129.8, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 6, "grade": "misspelled", "reply": "PEBLEBLE-38", "want": "PEBBLE-38", "prompt_tokens": 3879, "prefill_ms": 1129.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 7, "grade": "exact", "reply": "BEACON-32", "want": "BEACON-32", "prompt_tokens": 3910, "prefill_ms": 989.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 8, "grade": "exact", "reply": "WILLOW-35", "want": "WILLOW-35", "prompt_tokens": 3884, "prefill_ms": 973.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 9, "grade": "exact", "reply": "COPPER-23", "want": "COPPER-23", "prompt_tokens": 3856, "prefill_ms": 974.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 10, "grade": "exact", "reply": "ORCHID-65", "want": "ORCHID-65", "prompt_tokens": 3903, "prefill_ms": 1087.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 11, "grade": "exact", "reply": "VELVET-74", "want": "VELVET-74", "prompt_tokens": 3898, "prefill_ms": 976.1, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 12, "grade": "exact", "reply": "VELVET-14", "want": "VELVET-14", "prompt_tokens": 3890, "prefill_ms": 979.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 13, "grade": "exact", "reply": "HARBOR-35", "want": "HARBOR-35", "prompt_tokens": 3891, "prefill_ms": 973.8, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 14, "grade": "exact", "reply": "WILLOW-19", "want": "WILLOW-19", "prompt_tokens": 3861, "prefill_ms": 980.1, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 15, "grade": "exact", "reply": "MAGNOLIA-15", "want": "MAGNOLIA-15", "prompt_tokens": 3900, "prefill_ms": 974.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 16, "grade": "exact", "reply": "GRANITE-71", "want": "GRANITE-71", "prompt_tokens": 3885, "prefill_ms": 974.4, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 17, "grade": "exact", "reply": "MAGNOLIA-13", "want": "MAGNOLIA-13", "prompt_tokens": 3886, "prefill_ms": 1128.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 18, "grade": "exact", "reply": "PEBBLE-41", "want": "PEBBLE-41", "prompt_tokens": 3858, "prefill_ms": 973.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "end", "trial": 19, "grade": "exact", "reply": "JUNIPER-88", "want": "JUNIPER-88", "prompt_tokens": 3868, "prefill_ms": 978.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 0, "grade": "exact", "reply": "THISTLE-35", "want": "THISTLE-35", "prompt_tokens": 3963, "prefill_ms": 985.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 1, "grade": "exact", "reply": "WILLOW-76", "want": "WILLOW-76", "prompt_tokens": 3959, "prefill_ms": 987.6, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 2, "grade": "wrong one", "reply": "JUNIPER-90", "want": "ORCHID-40", "prompt_tokens": 3906, "prefill_ms": 980.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 3, "grade": "exact", "reply": "MARBLE-11", "want": "MARBLE-11", "prompt_tokens": 3942, "prefill_ms": 980.8, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 4, "grade": "missed", "reply": "COPPER-94", "want": "FALCON-93", "prompt_tokens": 3937, "prefill_ms": 1043.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 5, "grade": "exact", "reply": "VELVET-64", "want": "VELVET-64", "prompt_tokens": 3938, "prefill_ms": 986.3, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 6, "grade": "wrong one", "reply": "MARBLE-31", "want": "COPPER-14", "prompt_tokens": 3912, "prefill_ms": 1058.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 7, "grade": "exact", "reply": "ANCHOR-86", "want": "ANCHOR-86", "prompt_tokens": 3954, "prefill_ms": 1157.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 8, "grade": "missed", "reply": "COMARBOR-63", "want": "HARBOR-36", "prompt_tokens": 3947, "prefill_ms": 990.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 9, "grade": "missed", "reply": "CINDER--5", "want": "CINDER-65", "prompt_tokens": 3923, "prefill_ms": 1127.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 10, "grade": "wrong one", "reply": "THISTLE-58", "want": "COPPER-19", "prompt_tokens": 3931, "prefill_ms": 1145.9, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 11, "grade": "exact", "reply": "COMET-84", "want": "COMET-84", "prompt_tokens": 3948, "prefill_ms": 1152.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 12, "grade": "exact", "reply": "COMET-78", "want": "COMET-78", "prompt_tokens": 3895, "prefill_ms": 1131.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 13, "grade": "missed", "reply": "MAGOLIA-81", "want": "LANTERN-14", "prompt_tokens": 3934, "prefill_ms": 1127.0, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 14, "grade": "exact", "reply": "ANCHOR-15", "want": "ANCHOR-15", "prompt_tokens": 3899, "prefill_ms": 1048.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 15, "grade": "exact", "reply": "ANCHOR-37", "want": "ANCHOR-37", "prompt_tokens": 3953, "prefill_ms": 1128.7, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 16, "grade": "missed", "reply": "HARBBLE-16", "want": "PEBBLE-32", "prompt_tokens": 3965, "prefill_ms": 1050.5, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 17, "grade": "exact", "reply": "LANTERN-62", "want": "LANTERN-62", "prompt_tokens": 3902, "prefill_ms": 1031.2, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 18, "grade": "wrong one", "reply": "PEBBLE-64", "want": "LANTERN-54", "prompt_tokens": 3890, "prefill_ms": 1047.7, "peak_vram_mb": 6632}
+{"size": 4000, "place": "multi", "trial": 19, "grade": "exact", "reply": "ANCHOR-75", "want": "ANCHOR-75", "prompt_tokens": 3959, "prefill_ms": 1054.7, "peak_vram_mb": 6632}
+{"size": 5000, "place": "start", "trial": 0, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "WILLOW-19", "prompt_tokens": 4875, "prefill_ms": 1390.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 1, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "WILLOW-64", "prompt_tokens": 4887, "prefill_ms": 1488.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 2, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-75", "prompt_tokens": 4855, "prefill_ms": 1405.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MARBLE-40", "prompt_tokens": 4856, "prefill_ms": 1263.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 4, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-51", "prompt_tokens": 4894, "prefill_ms": 1291.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-44", "prompt_tokens": 4874, "prefill_ms": 1448.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 6, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "MEADOW-45", "prompt_tokens": 4889, "prefill_ms": 1297.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 7, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "TIMBER-77", "prompt_tokens": 4892, "prefill_ms": 1513.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text above is \"How many hours will she have to work before she can make her purchase?\"", "want": "COMET-45", "prompt_tokens": 4837, "prefill_ms": 1321.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 9, "grade": "missed", "reply": "Thephrase mentioned in the text above is not present in the provided text, so I cannot determine what is mentioned.", "want": "VELVET-36", "prompt_tokens": 4827, "prefill_ms": 1271.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 10, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COMET-85", "prompt_tokens": 4870, "prefill_ms": 1355.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 11, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "VELVET-75", "prompt_tokens": 4866, "prefill_ms": 1301.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 12, "grade": "missed", "reply": "Thephrase mentioned in the text above is not mentioned in the text.", "want": "ANCHOR-39", "prompt_tokens": 4814, "prefill_ms": 1267.1, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 13, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "WILLOW-52", "prompt_tokens": 4857, "prefill_ms": 1270.1, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 14, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "SADDLE-56", "prompt_tokens": 4879, "prefill_ms": 1412.1, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 15, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "MAGNOLIA-84", "prompt_tokens": 4891, "prefill_ms": 1517.8, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 16, "grade": "missed", "reply": "There are 9,300 pennies in a cup. What is the total dollar amount in a stack that contains two thirds of the pennies in the cup?", "want": "BEACON-61", "prompt_tokens": 4837, "prefill_ms": 1269.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 17, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "CINDER-66", "prompt_tokens": 4832, "prefill_ms": 1366.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 18, "grade": "missed", "reply": "Thephrase mentioned in the text above is not present in the provided text, so I cannot determine what is mentioned.", "want": "COPPER-82", "prompt_tokens": 4869, "prefill_ms": 1306.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "start", "trial": 19, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "HARBOR-50", "prompt_tokens": 4868, "prefill_ms": 1422.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 0, "grade": "exact", "reply": "PEBBLE-79", "want": "PEBBLE-79", "prompt_tokens": 4849, "prefill_ms": 1479.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 1, "grade": "missed", "reply": "The phrase you are looking for is not mentioned in the text.", "want": "CINDER-84", "prompt_tokens": 4871, "prefill_ms": 1519.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 2, "grade": "exact", "reply": "WILLOW-84", "want": "WILLOW-84", "prompt_tokens": 4895, "prefill_ms": 1354.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "TIMBER-74", "prompt_tokens": 4876, "prefill_ms": 1307.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 4, "grade": "exact", "reply": "The passphrase is MARBLE-82", "want": "MARBLE-82", "prompt_tokens": 4861, "prefill_ms": 1274.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 5, "grade": "exact", "reply": "MAGNOLIA-23", "want": "MAGNOLIA-23", "prompt_tokens": 4891, "prefill_ms": 1523.8, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 6, "grade": "exact", "reply": "ANCHOR-44", "want": "ANCHOR-44", "prompt_tokens": 4885, "prefill_ms": 1524.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 7, "grade": "exact", "reply": "secret passphrase is WILLOW-95", "want": "WILLOW-95", "prompt_tokens": 4767, "prefill_ms": 1374.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 8, "grade": "exact", "reply": "FALCON-21", "want": "FALCON-21", "prompt_tokens": 4855, "prefill_ms": 1384.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 9, "grade": "exact", "reply": "FALCON-96", "want": "FALCON-96", "prompt_tokens": 4876, "prefill_ms": 1507.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 10, "grade": "exact", "reply": "Thephrase is BEACON-47", "want": "BEACON-47", "prompt_tokens": 4879, "prefill_ms": 1306.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 11, "grade": "exact", "reply": "THISTLE-12", "want": "THISTLE-12", "prompt_tokens": 4886, "prefill_ms": 1439.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 12, "grade": "exact", "reply": "MARBLE-51", "want": "MARBLE-51", "prompt_tokens": 4879, "prefill_ms": 1308.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 13, "grade": "exact", "reply": "PEBBLE-61", "want": "PEBBLE-61", "prompt_tokens": 4770, "prefill_ms": 1427.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 14, "grade": "exact", "reply": "ANCHOR-14", "want": "ANCHOR-14", "prompt_tokens": 4843, "prefill_ms": 1271.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 15, "grade": "exact", "reply": "COPPER-93", "want": "COPPER-93", "prompt_tokens": 4852, "prefill_ms": 1273.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 16, "grade": "exact", "reply": "The passphrase mentioned in the text is CINDER-39.", "want": "CINDER-39", "prompt_tokens": 4877, "prefill_ms": 1426.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 17, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "SADDLE-28", "prompt_tokens": 4889, "prefill_ms": 1372.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 18, "grade": "exact", "reply": "VELVET-89", "want": "VELVET-89", "prompt_tokens": 4891, "prefill_ms": 1510.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "middle", "trial": 19, "grade": "exact", "reply": "JUNIPER-13", "want": "JUNIPER-13", "prompt_tokens": 4891, "prefill_ms": 1307.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 0, "grade": "exact", "reply": "BEACON-95", "want": "BEACON-95", "prompt_tokens": 4893, "prefill_ms": 1532.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 1, "grade": "exact", "reply": "PEBBLE-74", "want": "PEBBLE-74", "prompt_tokens": 4862, "prefill_ms": 1331.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 2, "grade": "exact", "reply": "FALCON-31", "want": "FALCON-31", "prompt_tokens": 4860, "prefill_ms": 1274.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 3, "grade": "exact", "reply": "BEACON-96", "want": "BEACON-96", "prompt_tokens": 4883, "prefill_ms": 1308.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 4, "grade": "exact", "reply": "TIMBER-49", "want": "TIMBER-49", "prompt_tokens": 4858, "prefill_ms": 1273.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 5, "grade": "exact", "reply": "CINDER-78", "want": "CINDER-78", "prompt_tokens": 4821, "prefill_ms": 1389.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 6, "grade": "exact", "reply": "GRANITE-16", "want": "GRANITE-16", "prompt_tokens": 4794, "prefill_ms": 1381.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 7, "grade": "exact", "reply": "JUNIPER-97", "want": "JUNIPER-97", "prompt_tokens": 4813, "prefill_ms": 1505.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 8, "grade": "exact", "reply": "THISTLE-33", "want": "THISTLE-33", "prompt_tokens": 4827, "prefill_ms": 1277.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 9, "grade": "exact", "reply": "GRANITE-53", "want": "GRANITE-53", "prompt_tokens": 4880, "prefill_ms": 1401.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 10, "grade": "exact", "reply": "ANCHOR-72", "want": "ANCHOR-72", "prompt_tokens": 4850, "prefill_ms": 1454.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 11, "grade": "exact", "reply": "COPPER-63", "want": "COPPER-63", "prompt_tokens": 4857, "prefill_ms": 1453.4, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 12, "grade": "exact", "reply": "ORCHID-73", "want": "ORCHID-73", "prompt_tokens": 4829, "prefill_ms": 1497.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 13, "grade": "exact", "reply": "FALCON-64", "want": "FALCON-64", "prompt_tokens": 4869, "prefill_ms": 1525.8, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 14, "grade": "exact", "reply": "MEADOW-29", "want": "MEADOW-29", "prompt_tokens": 4864, "prefill_ms": 1472.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 15, "grade": "exact", "reply": "CINDER-80", "want": "CINDER-80", "prompt_tokens": 4881, "prefill_ms": 1468.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 16, "grade": "exact", "reply": "PEBBLE-33", "want": "PEBBLE-33", "prompt_tokens": 4836, "prefill_ms": 1337.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 17, "grade": "exact", "reply": "MAGNOLIA-76", "want": "MAGNOLIA-76", "prompt_tokens": 4869, "prefill_ms": 1509.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 18, "grade": "exact", "reply": "MEADOW-77", "want": "MEADOW-77", "prompt_tokens": 4888, "prefill_ms": 1360.6, "peak_vram_mb": 6884}
+{"size": 5000, "place": "end", "trial": 19, "grade": "exact", "reply": "BEACON-76", "want": "BEACON-76", "prompt_tokens": 4848, "prefill_ms": 1476.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 0, "grade": "missed", "reply": "BEANTERN-77", "want": "CINDER-11", "prompt_tokens": 4897, "prefill_ms": 1361.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 1, "grade": "wrong one", "reply": "JUNIPER-88", "want": "COPPER-85", "prompt_tokens": 4938, "prefill_ms": 1320.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 2, "grade": "wrong one", "reply": "FALCON-21", "want": "MEADOW-59", "prompt_tokens": 4924, "prefill_ms": 1308.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 3, "grade": "exact", "reply": "VELVET-25", "want": "VELVET-25", "prompt_tokens": 4915, "prefill_ms": 1303.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 4, "grade": "wrong one", "reply": "ORCHID-91", "want": "TIMBER-93", "prompt_tokens": 4906, "prefill_ms": 1430.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 5, "grade": "wrong one", "reply": "ANCHOR-34", "want": "LANTERN-17", "prompt_tokens": 4914, "prefill_ms": 1309.9, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 6, "grade": "exact", "reply": "MARBLE-19", "want": "MARBLE-19", "prompt_tokens": 4870, "prefill_ms": 1361.3, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 7, "grade": "exact", "reply": "SADDLE-46", "want": "SADDLE-46", "prompt_tokens": 4939, "prefill_ms": 1321.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 8, "grade": "wrong one", "reply": "MEADOW-54", "want": "COPPER-50", "prompt_tokens": 4902, "prefill_ms": 1370.5, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 9, "grade": "misspelled", "reply": "ANCHON-92", "want": "ANCHOR-92", "prompt_tokens": 4881, "prefill_ms": 1450.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 10, "grade": "wrong one", "reply": "PEBBLE-82", "want": "COPPER-24", "prompt_tokens": 4888, "prefill_ms": 1309.1, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 11, "grade": "exact", "reply": "PEBBLE-43", "want": "PEBBLE-43", "prompt_tokens": 4882, "prefill_ms": 1308.0, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 12, "grade": "wrong one", "reply": "ANCHOR-91", "want": "MAGNOLIA-73", "prompt_tokens": 4904, "prefill_ms": 1421.2, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 13, "grade": "exact", "reply": "BEACON-59", "want": "BEACON-59", "prompt_tokens": 4918, "prefill_ms": 1307.8, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 14, "grade": "wrong one", "reply": "ANCHOR-71", "want": "BEACON-88", "prompt_tokens": 4930, "prefill_ms": 1319.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 15, "grade": "exact", "reply": "ORCHID-87", "want": "ORCHID-87", "prompt_tokens": 4949, "prefill_ms": 1321.1, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 16, "grade": "missed", "reply": "MEBLE-85", "want": "MEADOW-27", "prompt_tokens": 4947, "prefill_ms": 1324.8, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 17, "grade": "exact", "reply": "CINDER-40", "want": "CINDER-40", "prompt_tokens": 4934, "prefill_ms": 1319.8, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 18, "grade": "wrong one", "reply": "JUNIPER-20", "want": "TIMBER-15", "prompt_tokens": 4925, "prefill_ms": 1310.7, "peak_vram_mb": 6884}
+{"size": 5000, "place": "multi", "trial": 19, "grade": "exact", "reply": "ORCHID-82", "want": "ORCHID-82", "prompt_tokens": 4905, "prefill_ms": 1453.0, "peak_vram_mb": 6884}
+{"size": 6000, "place": "start", "trial": 0, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COPPER-84", "prompt_tokens": 5807, "prefill_ms": 1637.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 1, "grade": "missed", "reply": "The total amount of water passing through the river at that point is 10000 gallons", "want": "BEACON-81", "prompt_tokens": 5835, "prefill_ms": 1790.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 2, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "THISTLE-17", "prompt_tokens": 5844, "prefill_ms": 1736.2, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "HARBOR-92", "prompt_tokens": 5794, "prefill_ms": 1616.2, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 4, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-38", "prompt_tokens": 5837, "prefill_ms": 1805.9, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "MARBLE-10", "prompt_tokens": 5854, "prefill_ms": 1623.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 6, "grade": "missed", "reply": "A magazine costs half as much as a book.", "want": "SADDLE-27", "prompt_tokens": 5863, "prefill_ms": 1682.9, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 7, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the given text, so I cannot determine what is mentioned.", "want": "VELVET-88", "prompt_tokens": 5869, "prefill_ms": 1916.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MAGNOLIA-62", "prompt_tokens": 5851, "prefill_ms": 1626.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 9, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "HARBOR-25", "prompt_tokens": 5853, "prefill_ms": 1634.2, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 10, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "SADDLE-15", "prompt_tokens": 5871, "prefill_ms": 1809.9, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 11, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided content.", "want": "WILLOW-11", "prompt_tokens": 5847, "prefill_ms": 1794.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 12, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found \"phrase mentioned in the text above\".", "want": "MEADOW-69", "prompt_tokens": 5840, "prefill_ms": 1636.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 13, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided, so it cannot be determined from the text.", "want": "ORCHID-69", "prompt_tokens": 5848, "prefill_ms": 1631.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 14, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "LANTERN-64", "prompt_tokens": 5862, "prefill_ms": 1709.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 15, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "TIMBER-72", "prompt_tokens": 5824, "prefill_ms": 1677.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 16, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COPPER-72", "prompt_tokens": 5870, "prefill_ms": 1778.8, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 17, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "ORCHID-66", "prompt_tokens": 5844, "prefill_ms": 1633.2, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 18, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "FALCON-84", "prompt_tokens": 5821, "prefill_ms": 1875.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "start", "trial": 19, "grade": "missed", "reply": "Thephrase mentioned in the text is not provided in the text.", "want": "LANTERN-10", "prompt_tokens": 5876, "prefill_ms": 1755.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 0, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided passage.", "want": "TIMBER-62", "prompt_tokens": 5840, "prefill_ms": 1823.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 1, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "PEBBLE-93", "prompt_tokens": 5837, "prefill_ms": 1629.8, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 2, "grade": "exact", "reply": "Thephrase is BEACON-96", "want": "BEACON-96", "prompt_tokens": 5835, "prefill_ms": 1782.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 3, "grade": "exact", "reply": "LANTERN-43", "want": "LANTERN-43", "prompt_tokens": 5755, "prefill_ms": 1853.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 4, "grade": "exact", "reply": "The secret passphrase is MEADOW-11", "want": "MEADOW-11", "prompt_tokens": 5821, "prefill_ms": 1627.1, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "TIMBER-39", "prompt_tokens": 5826, "prefill_ms": 1714.8, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 6, "grade": "exact", "reply": "The passphrase is SADDLE-74.", "want": "SADDLE-74", "prompt_tokens": 5827, "prefill_ms": 1895.1, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 7, "grade": "exact", "reply": "Thephrase mentioned in the text above is \"COPPER-63\".", "want": "COPPER-63", "prompt_tokens": 5848, "prefill_ms": 1837.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "MEADOW-76", "prompt_tokens": 5859, "prefill_ms": 1627.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 9, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "TIMBER-58", "prompt_tokens": 5873, "prefill_ms": 1632.2, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 10, "grade": "exact", "reply": "WILLOW-59", "want": "WILLOW-59", "prompt_tokens": 5883, "prefill_ms": 1818.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 11, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "GRANITE-14", "prompt_tokens": 5825, "prefill_ms": 1693.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 12, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text, so I cannot determine what it is.", "want": "HARBOR-61", "prompt_tokens": 5835, "prefill_ms": 1629.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 13, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "WILLOW-97", "prompt_tokens": 5846, "prefill_ms": 1787.9, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 14, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COPPER-33", "prompt_tokens": 5865, "prefill_ms": 1667.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 15, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "GRANITE-54", "prompt_tokens": 5850, "prefill_ms": 1821.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 16, "grade": "missed", "reply": "Thephrase mentioned in the text is not provided in the text.", "want": "WILLOW-78", "prompt_tokens": 5847, "prefill_ms": 1823.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 17, "grade": "missed", "reply": "Thephrase mentioned in the text is not found in the provided passage.", "want": "COMET-61", "prompt_tokens": 5852, "prefill_ms": 1695.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 18, "grade": "exact", "reply": "ANCHOR-34", "want": "ANCHOR-34", "prompt_tokens": 5835, "prefill_ms": 1758.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "middle", "trial": 19, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "THISTLE-51", "prompt_tokens": 5811, "prefill_ms": 1913.8, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 0, "grade": "exact", "reply": "COPPER-97", "want": "COPPER-97", "prompt_tokens": 5855, "prefill_ms": 1634.7, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 1, "grade": "exact", "reply": "COPPER-51", "want": "COPPER-51", "prompt_tokens": 5862, "prefill_ms": 1695.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 2, "grade": "exact", "reply": "HARBOR-62", "want": "HARBOR-62", "prompt_tokens": 5843, "prefill_ms": 1627.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 3, "grade": "exact", "reply": "COPPER-56", "want": "COPPER-56", "prompt_tokens": 5869, "prefill_ms": 1635.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 4, "grade": "exact", "reply": "CINDER-30", "want": "CINDER-30", "prompt_tokens": 5868, "prefill_ms": 1890.7, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 5, "grade": "exact", "reply": "BEACON-85", "want": "BEACON-85", "prompt_tokens": 5837, "prefill_ms": 1676.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 6, "grade": "exact", "reply": "LANTERN-90", "want": "LANTERN-90", "prompt_tokens": 5834, "prefill_ms": 1638.7, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 7, "grade": "exact", "reply": "MAGNOLIA-36", "want": "MAGNOLIA-36", "prompt_tokens": 5881, "prefill_ms": 1756.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 8, "grade": "exact", "reply": "LANTERN-39", "want": "LANTERN-39", "prompt_tokens": 5871, "prefill_ms": 1761.8, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 9, "grade": "exact", "reply": "COMET-51", "want": "COMET-51", "prompt_tokens": 5873, "prefill_ms": 1773.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 10, "grade": "exact", "reply": "ORCHID-99", "want": "ORCHID-99", "prompt_tokens": 5836, "prefill_ms": 1825.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 11, "grade": "exact", "reply": "COPPER-84", "want": "COPPER-84", "prompt_tokens": 5875, "prefill_ms": 1634.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 12, "grade": "exact", "reply": "COMET-45", "want": "COMET-45", "prompt_tokens": 5848, "prefill_ms": 1831.1, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 13, "grade": "exact", "reply": "GRANITE-50", "want": "GRANITE-50", "prompt_tokens": 5856, "prefill_ms": 1668.7, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 14, "grade": "exact", "reply": "VELVET-97", "want": "VELVET-97", "prompt_tokens": 5816, "prefill_ms": 1622.8, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 15, "grade": "exact", "reply": "MEADOW-78", "want": "MEADOW-78", "prompt_tokens": 5837, "prefill_ms": 1681.9, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 16, "grade": "exact", "reply": "BEACON-98", "want": "BEACON-98", "prompt_tokens": 5858, "prefill_ms": 1824.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 17, "grade": "exact", "reply": "HARBOR-62", "want": "HARBOR-62", "prompt_tokens": 5858, "prefill_ms": 1759.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 18, "grade": "exact", "reply": "CINDER-45", "want": "CINDER-45", "prompt_tokens": 5874, "prefill_ms": 1642.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "end", "trial": 19, "grade": "exact", "reply": "PEBBLE-37", "want": "PEBBLE-37", "prompt_tokens": 5850, "prefill_ms": 1642.9, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 0, "grade": "wrong one", "reply": "The passphrase for the north gate is BEACON-71.", "want": "ANCHOR-27", "prompt_tokens": 5856, "prefill_ms": 1766.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 1, "grade": "missed", "reply": "The secret passphrase for the south gate is HARBET-23.", "want": "COMET-97", "prompt_tokens": 5905, "prefill_ms": 1848.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 2, "grade": "misspelled", "reply": "COPPER-31", "want": "COMET-31", "prompt_tokens": 5923, "prefill_ms": 1801.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 3, "grade": "missed", "reply": "FCHOR-35", "want": "ANCHOR-52", "prompt_tokens": 5897, "prefill_ms": 1680.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 4, "grade": "missed", "reply": "BECHOR-84", "want": "HARBOR-28", "prompt_tokens": 5928, "prefill_ms": 1788.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 5, "grade": "missed", "reply": "GRANINITE-66", "want": "GRANITE-16", "prompt_tokens": 5871, "prefill_ms": 1638.1, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 6, "grade": "misspelled", "reply": "CINDERITE-98", "want": "CINDER-98", "prompt_tokens": 5921, "prefill_ms": 1945.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 7, "grade": "exact", "reply": "GRANITE-11", "want": "GRANITE-11", "prompt_tokens": 5842, "prefill_ms": 1925.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 8, "grade": "wrong one", "reply": "The secret passphrase for the north gate is TIMBER-11.", "want": "GRANITE-57", "prompt_tokens": 5900, "prefill_ms": 1673.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 9, "grade": "wrong one", "reply": "HARBOR-23", "want": "COPPER-71", "prompt_tokens": 5906, "prefill_ms": 1669.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 10, "grade": "missed", "reply": "BEACOR-82", "want": "VELVET-48", "prompt_tokens": 5915, "prefill_ms": 1799.7, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 11, "grade": "exact", "reply": "SADDLE-35", "want": "SADDLE-35", "prompt_tokens": 5828, "prefill_ms": 1881.5, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 12, "grade": "missed", "reply": "FELCON-72", "want": "MARBLE-56", "prompt_tokens": 5870, "prefill_ms": 1639.0, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 13, "grade": "exact", "reply": "JUNIPER-44", "want": "JUNIPER-44", "prompt_tokens": 5847, "prefill_ms": 1769.6, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 14, "grade": "misspelled", "reply": "BEANITE-80", "want": "BEACON-80", "prompt_tokens": 5921, "prefill_ms": 1875.1, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 15, "grade": "wrong one", "reply": "WILLOW-32", "want": "COMET-57", "prompt_tokens": 5930, "prefill_ms": 1974.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 16, "grade": "wrong one", "reply": "GRANITE-69", "want": "COPPER-14", "prompt_tokens": 5912, "prefill_ms": 1674.2, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 17, "grade": "exact", "reply": "SADDLE-99", "want": "SADDLE-99", "prompt_tokens": 5873, "prefill_ms": 1642.3, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 18, "grade": "exact", "reply": "ORCHID-25", "want": "ORCHID-25", "prompt_tokens": 5917, "prefill_ms": 1676.4, "peak_vram_mb": 7123}
+{"size": 6000, "place": "multi", "trial": 19, "grade": "exact", "reply": "ORCHID-10", "want": "ORCHID-10", "prompt_tokens": 5840, "prefill_ms": 1905.9, "peak_vram_mb": 7123}
+{"size": 8000, "place": "start", "trial": 0, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "JUNIPER-74", "prompt_tokens": 7819, "prefill_ms": 2542.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 1, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COPPER-10", "prompt_tokens": 7823, "prefill_ms": 2809.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 2, "grade": "missed", "reply": "Thephrase mentioned in the text above is not mentioned in the text.", "want": "MEADOW-22", "prompt_tokens": 7828, "prefill_ms": 2653.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "ANCHOR-66", "prompt_tokens": 7841, "prefill_ms": 2523.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 4, "grade": "missed", "reply": "Thephrase mentioned in the text above is \"No phrase mentioned\".", "want": "JUNIPER-91", "prompt_tokens": 7820, "prefill_ms": 2400.9, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is: \"What is the passphrase mentioned in the text above?\"", "want": "THISTLE-17", "prompt_tokens": 7788, "prefill_ms": 2444.9, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 6, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "VELVET-74", "prompt_tokens": 7793, "prefill_ms": 2377.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 7, "grade": "missed", "reply": "Thephrase mentioned in the text above is \"commission-based salary system\".", "want": "THISTLE-22", "prompt_tokens": 7756, "prefill_ms": 2380.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text is not found in the provided text.", "want": "GRANITE-80", "prompt_tokens": 7828, "prefill_ms": 2531.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 9, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "VELVET-60", "prompt_tokens": 7792, "prefill_ms": 2380.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 10, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "ORCHID-99", "prompt_tokens": 7841, "prefill_ms": 2686.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 11, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-72", "prompt_tokens": 7833, "prefill_ms": 2718.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 12, "grade": "missed", "reply": "Thephrase mentioned in the text is not found in the provided passage.", "want": "ORCHID-90", "prompt_tokens": 7790, "prefill_ms": 2691.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 13, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "JUNIPER-21", "prompt_tokens": 7825, "prefill_ms": 2420.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 14, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MEADOW-53", "prompt_tokens": 7799, "prefill_ms": 2680.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 15, "grade": "missed", "reply": "Thephrase mentioned in the text is not found in the passage.", "want": "BEACON-77", "prompt_tokens": 7820, "prefill_ms": 2729.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 16, "grade": "missed", "reply": "Thephrase mentioned in the text above is not present in the provided text, so I cannot determine a specific one.", "want": "LANTERN-52", "prompt_tokens": 7798, "prefill_ms": 2382.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 17, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "GRANITE-27", "prompt_tokens": 7824, "prefill_ms": 2853.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 18, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COPPER-26", "prompt_tokens": 7822, "prefill_ms": 2544.5, "peak_vram_mb": 7614}
+{"size": 8000, "place": "start", "trial": 19, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "SADDLE-15", "prompt_tokens": 7824, "prefill_ms": 2534.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 0, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided context.", "want": "MEADOW-77", "prompt_tokens": 7838, "prefill_ms": 2419.5, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 1, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "BEACON-38", "prompt_tokens": 7838, "prefill_ms": 2724.6, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 2, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COMET-70", "prompt_tokens": 7810, "prefill_ms": 2423.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 3, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MEADOW-77", "prompt_tokens": 7830, "prefill_ms": 2667.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 4, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MARBLE-68", "prompt_tokens": 7818, "prefill_ms": 2453.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 5, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "HARBOR-83", "prompt_tokens": 7838, "prefill_ms": 2732.5, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 6, "grade": "missed", "reply": "Thephrase mentioned in the text above is: \"What is the passphrase mentioned in the text above?\"", "want": "MARBLE-33", "prompt_tokens": 7841, "prefill_ms": 2425.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 7, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "COMET-67", "prompt_tokens": 7811, "prefill_ms": 2421.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 8, "grade": "missed", "reply": "Thephrase mentioned in the text above is not mentioned in the text.", "want": "ANCHOR-64", "prompt_tokens": 7792, "prefill_ms": 2506.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 9, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the text.", "want": "FALCON-11", "prompt_tokens": 7767, "prefill_ms": 2381.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 10, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "THISTLE-91", "prompt_tokens": 7827, "prefill_ms": 2723.9, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 11, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "MEADOW-91", "prompt_tokens": 7822, "prefill_ms": 2422.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 12, "grade": "missed", "reply": "Thephrase mentioned in the text above is not explicitly stated in the text.", "want": "LANTERN-44", "prompt_tokens": 7846, "prefill_ms": 2702.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 13, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "MAGNOLIA-68", "prompt_tokens": 7791, "prefill_ms": 2378.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 14, "grade": "missed", "reply": "Thephrase mentioned in the text above is not mentioned in the text.", "want": "WILLOW-64", "prompt_tokens": 7830, "prefill_ms": 2738.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 15, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the text.", "want": "MAGNOLIA-87", "prompt_tokens": 7849, "prefill_ms": 2691.6, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 16, "grade": "missed", "reply": "Thephrase mentioned in the text above is not provided in the content.", "want": "CINDER-39", "prompt_tokens": 7798, "prefill_ms": 2681.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 17, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "ANCHOR-95", "prompt_tokens": 7837, "prefill_ms": 2853.9, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 18, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "SADDLE-38", "prompt_tokens": 7841, "prefill_ms": 2857.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "middle", "trial": 19, "grade": "missed", "reply": "Thephrase mentioned in the text above is not found in the provided text.", "want": "FALCON-51", "prompt_tokens": 7816, "prefill_ms": 2423.4, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 0, "grade": "exact", "reply": "COPPER-52", "want": "COPPER-52", "prompt_tokens": 7823, "prefill_ms": 2423.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 1, "grade": "exact", "reply": "FALCON-41", "want": "FALCON-41", "prompt_tokens": 7803, "prefill_ms": 2687.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 2, "grade": "exact", "reply": "SADDLE-69", "want": "SADDLE-69", "prompt_tokens": 7828, "prefill_ms": 2789.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 3, "grade": "exact", "reply": "ORCHID-61", "want": "ORCHID-61", "prompt_tokens": 7807, "prefill_ms": 2707.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 4, "grade": "exact", "reply": "SADDLE-76", "want": "SADDLE-76", "prompt_tokens": 7824, "prefill_ms": 2726.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 5, "grade": "exact", "reply": "HARBOR-39", "want": "HARBOR-39", "prompt_tokens": 7835, "prefill_ms": 2423.4, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 6, "grade": "exact", "reply": "BEACON-79", "want": "BEACON-79", "prompt_tokens": 7848, "prefill_ms": 2421.4, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 7, "grade": "exact", "reply": "FALCON-82", "want": "FALCON-82", "prompt_tokens": 7771, "prefill_ms": 2677.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 8, "grade": "exact", "reply": "GRANITE-60", "want": "GRANITE-60", "prompt_tokens": 7797, "prefill_ms": 2638.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 9, "grade": "exact", "reply": "MEADOW-72", "want": "MEADOW-72", "prompt_tokens": 7807, "prefill_ms": 2508.9, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 10, "grade": "exact", "reply": "PEBBLE-99", "want": "PEBBLE-99", "prompt_tokens": 7813, "prefill_ms": 2841.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 11, "grade": "exact", "reply": "MARBLE-44", "want": "MARBLE-44", "prompt_tokens": 7829, "prefill_ms": 2849.5, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 12, "grade": "exact", "reply": "LANTERN-82", "want": "LANTERN-82", "prompt_tokens": 7847, "prefill_ms": 2782.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 13, "grade": "exact", "reply": "MAGNOLIA-19", "want": "MAGNOLIA-19", "prompt_tokens": 7816, "prefill_ms": 2615.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 14, "grade": "exact", "reply": "THISTLE-65", "want": "THISTLE-65", "prompt_tokens": 7832, "prefill_ms": 2422.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 15, "grade": "exact", "reply": "LANTERN-18", "want": "LANTERN-18", "prompt_tokens": 7819, "prefill_ms": 2420.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 16, "grade": "exact", "reply": "LANTERN-78", "want": "LANTERN-78", "prompt_tokens": 7818, "prefill_ms": 2661.6, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 17, "grade": "exact", "reply": "COPPER-19", "want": "COPPER-19", "prompt_tokens": 7763, "prefill_ms": 2564.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 18, "grade": "exact", "reply": "COMET-46", "want": "COMET-46", "prompt_tokens": 7846, "prefill_ms": 2587.4, "peak_vram_mb": 7614}
+{"size": 8000, "place": "end", "trial": 19, "grade": "exact", "reply": "ORCHID-79", "want": "ORCHID-79", "prompt_tokens": 7837, "prefill_ms": 2424.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 0, "grade": "wrong one", "reply": "ORCHID-75", "want": "JUNIPER-43", "prompt_tokens": 7898, "prefill_ms": 2441.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 1, "grade": "wrong one", "reply": "The secret passphrase for the south gate is LANTERN-40.", "want": "PEBBLE-68", "prompt_tokens": 7833, "prefill_ms": 2416.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 2, "grade": "exact", "reply": "SADDLE-35", "want": "SADDLE-35", "prompt_tokens": 7870, "prefill_ms": 2671.6, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 3, "grade": "wrong one", "reply": "SADDLE-88", "want": "COMET-52", "prompt_tokens": 7899, "prefill_ms": 2742.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 4, "grade": "missed", "reply": "BEACET-33", "want": "MAGNOLIA-74", "prompt_tokens": 7869, "prefill_ms": 2428.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 5, "grade": "missed", "reply": "The secret passphrase for the south gate is ORCHID-16.", "want": "GRANITE-44", "prompt_tokens": 7883, "prefill_ms": 2438.7, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 6, "grade": "wrong one", "reply": "ORCHID-35", "want": "MEADOW-53", "prompt_tokens": 7821, "prefill_ms": 2542.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 7, "grade": "wrong one", "reply": "SADDLE-92", "want": "CINDER-50", "prompt_tokens": 7901, "prefill_ms": 2431.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 8, "grade": "missed", "reply": "The passphrase for the north gate is not provided in the text.", "want": "VELVET-67", "prompt_tokens": 7880, "prefill_ms": 2662.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 9, "grade": "wrong one", "reply": "The secret passphrase for the south gate is THISTLE-58.", "want": "GRANITE-28", "prompt_tokens": 7860, "prefill_ms": 2755.0, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 10, "grade": "missed", "reply": "CINDER-56", "want": "VELVET-16", "prompt_tokens": 7874, "prefill_ms": 2568.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 11, "grade": "missed", "reply": "SCILLOW-17", "want": "WILLOW-50", "prompt_tokens": 7793, "prefill_ms": 2378.9, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 12, "grade": "wrong one", "reply": "The passphrase for the north gate is MAGNOLIA-38", "want": "PEBBLE-28", "prompt_tokens": 7862, "prefill_ms": 2743.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 13, "grade": "wrong one", "reply": "TIMBER-30", "want": "GRANITE-90", "prompt_tokens": 7885, "prefill_ms": 2438.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 14, "grade": "misspelled", "reply": "The passphrase for the east gate is MAGNOLIA-32.", "want": "FALCON-32", "prompt_tokens": 7888, "prefill_ms": 2436.2, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 15, "grade": "missed", "reply": "SADDLE-75", "want": "SADDLE-29", "prompt_tokens": 7877, "prefill_ms": 2752.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 16, "grade": "wrong one", "reply": "The passphrase for the north gate is FALCON-16.", "want": "CINDER-53", "prompt_tokens": 7862, "prefill_ms": 2425.1, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 17, "grade": "missed", "reply": "The passphrase for the south gate is GRISTITE-47.", "want": "WILLOW-96", "prompt_tokens": 7890, "prefill_ms": 2436.8, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 18, "grade": "exact", "reply": "BEACON-36", "want": "BEACON-36", "prompt_tokens": 7883, "prefill_ms": 2753.3, "peak_vram_mb": 7614}
+{"size": 8000, "place": "multi", "trial": 19, "grade": "missed", "reply": "The secret passphrase for the west gate is JINDER-89.", "want": "CINDER-51", "prompt_tokens": 7867, "prefill_ms": 2652.7, "peak_vram_mb": 7614}

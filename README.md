@@ -17,9 +17,9 @@ NVIDIA RTX 4060 (8 GB VRAM), 16 GB RAM, 64 steps, default engine file (SVDQ: 4-b
 | Speed, GSM8K / HumanEval prompts | 145 / 189 tok/s | n/a | n/a |
 | Peak VRAM during eval | 7650 MB | does not fit in 8 GB | n/a |
 | Context | ~3.4k tokens (fp16 KV), ~6.9k (`--kv-fp8`) | n/a | n/a |
-| Reliable recall | ~4k tokens | ~4k tokens (same failures) | n/a |
+| Reliable recall of a fact | up to ~2.5k tokens before the question | up to ~3k tokens | n/a |
 
-The context figures are interpolated under a 7.3 GB budget, which leaves room for other programs. The default `--ctx 4096` goes over it: it takes 7.6 GB and fits on an 8 GB card only if little else uses the GPU. Otherwise add `--kv-fp8` (6.6 GB). Longer prompts fit, but past ~4k tokens the model itself stops using early text well: a fact hidden near the start of an 8k prompt is missed, while one near the end is found. The original bf16 model fails the same prompts, so this is a model limit, not the quantization (details in [RESULTS.md](RESULTS.md#recall-quality-past-4k-tokens)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
+The context figures are interpolated under a 7.3 GB budget, which leaves room for other programs. The default `--ctx 4096` goes over it: it takes 7.6 GB and fits on an 8 GB card only if little else uses the GPU. Otherwise add `--kv-fp8` (6.6 GB). Longer prompts fit, but the model does not use all of the text. It reliably finds a fact up to ~2.5k tokens before the question. At ~3.5k tokens back it finds 1 or 2 of 20, and further back none; a fact near the end is always found, also in an 8k prompt. The original bf16 model reaches further (9 of 20 at ~3.5k back), so this is partly a limit of the model and partly a loss from the 4-bit weights (details in [RESULTS.md](RESULTS.md#recall-in-long-prompts)). tok/s varies a lot per prompt; see [RESULTS.md](RESULTS.md).
 
 I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4. On the same seeds the engine scores 65.4 with SVDQ (-3.5 points, 95% CI -7.9 to +0.8) and 68.9 with GPTQ v1 (0.0 points, -3.7 to +3.5). Both ranges include 0, so neither loss is proven, but SVDQ may be a little weaker at code ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
 
