@@ -44,9 +44,31 @@ integer codes directly in the tensor-core fragment order. The rotation cancels i
    their Hadamard block. A second permutation sends those 128 coordinates to different blocks, and the second
    Hadamard spreads them over all 9600 (kurtosis 0.08). Cost: one more shared-memory gather and transform in the
    prep kernel.
-4. Some variants mix int4 and int8 activations per linear type (per-linear `--orbit`).
+4. int4 and int8 activations are chosen per linear type (`--orbit attn.qkv:4,...`): mlp.0 and mlp.2 are the inputs
+   where 4-bit activations cost the most (fake quant: int4 on mlp.0 alone costs 0.9 points of agreement, on qkv 0.5).
+5. Optional per-row weight scale by least squared error on the row (`--orbit-wmse`, 33 multipliers of the rms scale,
+   still data-free). Its effect is within noise (What failed).
+6. The modulation (adaLN) projections stay as they are in the other engines (precomputed per step), like the paper.
 
-TBD: the chosen variant.
+**Kernels.** `src/gemm_orbit.cu`, about 400 lines, replaces gemm_a4.cu's per-group scales and low-rank branch:
+- `orbit_prep_reg_kernel`: one CTA (256 threads) per token. Gather through the permutation with signs (and LN +
+  modulation for qkv / mlp.0), then the Hadamard butterflies in registers: each warp owns whole 512- or 128-wide blocks,
+  strides below 16 (or 4) in registers and the rest by warp shuffles, so there is no barrier per stage. The second
+  round gathers through shared memory. Then the token scale and the codes, written in the A-fragment order.
+  It replaced a first version that ran every butterfly stage through shared memory: 3 us faster per 3584-wide input,
+  14 us (one round) and 21 us (two rounds) per 9600-wide input (`test_orbit`, both checked against the Python reference).
+- `orbit_gemm_kernel<AB, GLU>`: the register-direct structure of gemm_a4.cu (weights from global memory straight to
+  registers, 2 warps x 64 rows x 32 columns per CTA, split-K), int32 accumulators over the whole K, epilogue
+  `y = sx * sw * (acc + cx + cw)`. With GLU (mlp.0) the converter interleaves gate and up rows per 32 so the epilogue
+  writes silu(gate) * up in fp16 directly.
+- Speed of the GEMM alone vs SVDQ's (`test_orbit` / `test_gemm_a4`, RTX 4060, ms): qkv 0.103 vs 0.145, proj 0.049 vs
+  0.058, mlp.0 with GLU 0.216 vs 0.252, mlp.2 0.124 vs 0.168 (int8 activations: 0.207).
+
+**Variants measured in full** (both data-free; the engine file is 4.46 GB for all):
+- `orbit_m8`: int4 activations on qkv and proj, int8 on mlp.0 and mlp.2; one RPBH round.
+- the fast variant: int4 activations everywhere, with the second round on mlp.2 (`a4t2`), or int8 on mlp.2 (`mix`).
+The choice inside each pair was made by agreement over four golden runs (natalia and chat0, 32 and 64 steps; no exam
+problems) before any full run.
 
 ## Scorecard
 
