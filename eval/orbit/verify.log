@@ -1,0 +1,60 @@
+15:53:01 == builds from the committed source
+15:53:19 == teacher-forced agreement, 8 golden runs
+15:53:40 AGREE svdq 0.9342 (187 steps) gsm8k0_s32=0.9149 gsm8k0_s64=0.9035 humaneval0_s32=0.9208 humaneval0_s64=0.9130 chat0_s32=0.9293 chat0_s64=0.9242 natalia_s32=0.9520 natalia_s64=0.9746
+15:53:59 AGREE gptq 0.9529 (187 steps) gsm8k0_s32=0.9388 gsm8k0_s64=0.9324 humaneval0_s32=0.9539 humaneval0_s64=0.9507 chat0_s32=0.9351 chat0_s64=0.9271 natalia_s32=0.9743 natalia_s64=0.9858
+15:54:22 AGREE b_mix 0.9351 (187 steps) gsm8k0_s32=0.9023 gsm8k0_s64=0.8966 humaneval0_s32=0.9211 humaneval0_s64=0.9205 chat0_s32=0.9385 chat0_s64=0.9340 natalia_s32=0.9492 natalia_s64=0.9723
+15:54:44 AGREE b_a4t2 0.9300 (187 steps) gsm8k0_s32=0.8993 gsm8k0_s64=0.8943 humaneval0_s32=0.9107 humaneval0_s64=0.9073 chat0_s32=0.9304 chat0_s64=0.9259 natalia_s32=0.9531 natalia_s64=0.9723
+15:55:02 AGREE b_m8w 0.9445 (187 steps) gsm8k0_s32=0.9249 gsm8k0_s64=0.9150 humaneval0_s32=0.9222 humaneval0_s64=0.9300 chat0_s32=0.9446 chat0_s64=0.9401 natalia_s32=0.9565 natalia_s64=0.9808
+15:55:50 == speed: 64 forwards per block, stop rule off, fp8 KV, 3 alternating rounds; then peak VRAM with defaults
+SPEED svdq round 1 ms_per_forward 27.61 tok_s 60.7 peak 6599
+SPEED gptq round 1 ms_per_forward 31.64 tok_s 52.0 peak 5932
+SPEED b_mix round 1 ms_per_forward 22.30 tok_s 73.8 peak 5779
+SPEED b_a4t2 round 1 ms_per_forward 21.62 tok_s 76.1 peak 5777
+SPEED b_m8w round 1 ms_per_forward 25.41 tok_s 66.0 peak 5779
+SPEED svdq round 2 ms_per_forward 28.11 tok_s 59.6 peak 6599
+SPEED gptq round 2 ms_per_forward 32.19 tok_s 51.1 peak 5932
+SPEED b_mix round 2 ms_per_forward 22.94 tok_s 71.8 peak 5779
+SPEED b_a4t2 round 2 ms_per_forward 21.72 tok_s 75.8 peak 5777
+SPEED b_m8w round 2 ms_per_forward 26.89 tok_s 62.4 peak 5779
+SPEED svdq round 3 ms_per_forward 27.69 tok_s 60.5 peak 6599
+SPEED gptq round 3 ms_per_forward 32.86 tok_s 50.1 peak 5932
+SPEED b_mix round 3 ms_per_forward 22.42 tok_s 73.4 peak 5779
+SPEED b_a4t2 round 3 ms_per_forward 22.54 tok_s 73.0 peak 5777
+SPEED b_m8w round 3 ms_per_forward 26.69 tok_s 62.8 peak 5779
+VRAM svdq default ctx peak 7643 MB, file 5279433984 bytes
+VRAM gptq default ctx peak 6976 MB, file 4612122880 bytes
+VRAM b_mix default ctx peak 6823 MB, file 4458028800 bytes
+VRAM b_a4t2 default ctx peak 6821 MB, file 4458105600 bytes
+VRAM b_m8w default ctx peak 6823 MB, file 4458032896 bytes
+15:57:30 == exams, seed 1976
+EXAM svdq gsm8k seed 1976 n=200 correct=177 ms_per_forward=30.51 tok_s=121.8 peak=7643
+EXAM svdq humaneval seed 1976 n=164 correct=110 ms_per_forward=31.23 tok_s=154.2 peak=7643
+EXAM gptq gsm8k seed 1976 n=200 correct=178 ms_per_forward=35.38 tok_s=108.1 peak=6976
+EXAM gptq humaneval seed 1976 n=164 correct=114 ms_per_forward=35.51 tok_s=146.5 peak=6976
+EXAM b_mix gsm8k seed 1976 n=200 correct=177 ms_per_forward=25.27 tok_s=128.6 peak=6823
+EXAM b_mix humaneval seed 1976 n=164 correct=114 ms_per_forward=25.66 tok_s=186.5 peak=6823
+EXAM b_a4t2 gsm8k seed 1976 n=200 correct=178 ms_per_forward=23.89 tok_s=140.3 peak=6821
+EXAM b_a4t2 humaneval seed 1976 n=164 correct=116 ms_per_forward=24.15 tok_s=186.1 peak=6821
+EXAM b_m8w gsm8k seed 1976 n=200 correct=177 ms_per_forward=28.85 tok_s=119.8 peak=6823
+EXAM b_m8w humaneval seed 1976 n=164 correct=115 ms_per_forward=28.98 tok_s=182.4 peak=6823
+16:46:42 == recall, fresh cells
+16:47:12 RECALL b_mix 4000:multi exact=15
+16:48:14 RECALL b_mix 5000:start exact=0
+16:48:48 RECALL b_mix 5000:middle exact=19
+16:50:15 RECALL b_mix 8000:middle exact=9
+16:50:41 RECALL b_a4t2 4000:multi exact=16
+16:51:45 RECALL b_a4t2 5000:start exact=0
+16:52:19 RECALL b_a4t2 5000:middle exact=20
+16:53:43 RECALL b_a4t2 8000:middle exact=8
+16:57:35 == exams, seed 1977
+EXAM svdq gsm8k seed 1977 n=200 correct=177 ms_per_forward=31.01 tok_s=118.9 peak=7643
+EXAM svdq humaneval seed 1977 n=164 correct=109 ms_per_forward=31.30 tok_s=154.4 peak=7643
+EXAM gptq gsm8k seed 1977 n=200 correct=181 ms_per_forward=35.13 tok_s=104.9 peak=6976
+EXAM gptq humaneval seed 1977 n=164 correct=117 ms_per_forward=35.53 tok_s=143.2 peak=6976
+EXAM b_mix gsm8k seed 1977 n=200 correct=177 ms_per_forward=25.34 tok_s=134.8 peak=6823
+EXAM b_mix humaneval seed 1977 n=164 correct=111 ms_per_forward=25.81 tok_s=179.3 peak=6823
+EXAM b_a4t2 gsm8k seed 1977 n=200 correct=178 ms_per_forward=23.99 tok_s=141.0 peak=6821
+EXAM b_a4t2 humaneval seed 1977 n=164 correct=112 ms_per_forward=24.48 tok_s=181.7 peak=6821
+EXAM b_m8w gsm8k seed 1977 n=200 correct=177 ms_per_forward=28.99 tok_s=125.2 peak=6823
+EXAM b_m8w humaneval seed 1977 n=164 correct=113 ms_per_forward=29.36 tok_s=168.9 peak=6823
+17:47:23 ALL DONE

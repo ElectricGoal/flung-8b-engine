@@ -1,0 +1,11 @@
+== forced_all, CPU-converted file
+natalia_s32 14 0.9509
+natalia_s64 44 0.9712
+all 187 steps: 0.9310
+== --no-a8
+NOA8 106 21.45 6821 False
+== python tools/flung
+
+[7 tok | 64.6 tok/s | 5.0 fwd/block | 18.1 ms/fwd | prefill 15 tok 19 ms | peak VRAM 6821 MB | steps 64 seed 1973]
+The capital of France is Paris.
+POST DONE
