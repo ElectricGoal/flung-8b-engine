@@ -2,11 +2,9 @@
 
 ## Verdict
 
-Yes, in an integer-kernel form that departs from the paper where FLUNG needs it. `orbit_mix` (int4 activations on qkv,
-proj, mlp.0; int8 on mlp.2) is 18 % faster per forward than SVDQ, needs 820 MB less VRAM and no calibration data, with
-agreement and GSM8K / HumanEval at or above SVDQ (within noise); `orbit_m8w` (int8 also on mlp.0) matches GPTQ v1's
-agreement at 6 % less time than SVDQ. Cost: 4-bit weights on a uniform grid, int8 where the rotated inputs are not
-Gaussian, and one more kernel launch per linear; the paper's pure W4A4 fixed-codebook form fails here (agreement 0.935).
+Yes. `orbit_mix` (rotated W4, int4 activations except int8 on mlp.2) runs 18 % faster per forward than SVDQ with 820 MB less VRAM, no calibration data, and accuracy at or above SVDQ's (agreement, GSM8K, HumanEval, long-prompt recall; within noise except recall).
+`orbit_m8w` (int8 also on mlp.0) matches GPTQ v1's agreement and HumanEval at 6 % less time than SVDQ.
+Cost: departures from the paper (uniform int4 grid, int8 where FLUNG's rotated inputs are heavy-tailed); the paper's own W4A4 form scores 0.935 agreement here, far below SVDQ's 0.975.
 
 ## What I built
 
@@ -43,15 +41,16 @@ directly in the tensor-core fragment order. The rotation cancels in W' x' = W x;
    0.1074 vs 0.0975 relative weight error (measured on FLUNG's rotated rows, which do follow N(0, 1/d): kurtosis 0.00).
 2. Absmax token scale for int8 activations instead of the fixed grid: at 8 bits the fixed grid clips (see What failed).
 3. A second RPBH round (own permutation and signs) on some inputs (`--orbit-twice`), not in the paper: on mlp.2's
-   input (the SwiGLU output) one round leaves heavy tails (excess kurtosis 9.1, 1.7 % of coordinates beyond the outer
+   input (the SwiGLU output) one round leaves heavy tails (excess kurtosis 6.5, 1.7 % of coordinates beyond the outer
    codebook level vs 0.6 % for a Gaussian), because a few huge channels are spread over only the 128 coordinates of
    their Hadamard block. A second permutation sends those 128 coordinates to different blocks, and the second
    Hadamard spreads them over all 9600 (kurtosis 0.08). Cost: one more shared-memory gather and transform in the
    prep kernel.
 4. int4 and int8 activations are chosen per linear type (`--orbit attn.qkv:4,...`): mlp.0 and mlp.2 are the inputs
-   where 4-bit activations cost the most (fake quant: int4 on mlp.0 alone costs 0.9 points of agreement, on qkv 0.5).
+   where 4-bit activations cost the most (fake quant, from all int8 at 0.9636: int4 on mlp.0 alone costs 1.1 points of
+   agreement, on qkv alone 0.7, on qkv + proj + mlp.0 2.3).
 5. Optional per-row weight scale by least squared error on the row (`--orbit-wmse`, 33 multipliers of the rms scale,
-   still data-free). Its effect is within noise (What failed).
+   still data-free). No measurable effect in the engine (What failed).
 6. The modulation (adaLN) projections stay as they are in the other engines (precomputed per step), like the paper.
 
 **Kernels.** `src/gemm_orbit.cu`, about 400 lines, replaces gemm_a4.cu's per-group scales and low-rank branch:
@@ -78,6 +77,7 @@ directly in the tensor-core fragment order. The rotation cancels in W' x' = W x;
 | `orbit_mixw` | 4 / 4 / 4 / 8 | 1 | MSE | 0.9454 | 0.9695 | 24.5 |
 | `orbit_m8` | 4 / 4 / 8 / 8 | 1 | rms | **0.9561** | 0.9799 | as m8w |
 | `orbit_m8w` | 4 / 4 / 8 / 8 | 1 | MSE | 0.9555 | 0.9808 | 25.9 / 27.5 |
+| `orbit_a8` | 8 / 8 / 8 / 8 | 1 | rms | | 0.9826 (earlier binary) | 30.6 vs SVDQ 29.0 (job 2b) |
 | SVDQ | | | | 0.9450 | 0.9746 | 28.7 |
 | GPTQ v1 | | | | 0.9556 | 0.9858 | 33.3 |
 
@@ -136,6 +136,9 @@ steps; bf16 floor 0.9956; GPTQ v1 as the engine runs it, W4 g128 + A8 g128: 0.95
 | Absmax instead of the fixed grid for int4 (fake quant, mix) | 0.9330 vs 0.9408 | on Gaussian inputs the fixed grid is the better int4 scale |
 | Per-128 groups for mlp.2 int4 instead of a second round (fake quant) | 0.9394 / 0.9438 (norm / absmax) | less than int8 or a second round |
 | Second round on all four inputs (engine `orbit_a4t`) | 0.9705 vs 0.9727 (only mlp.2) | no gain, +1.7 ms per forward |
+| Per-row MSE weight scale `--orbit-wmse` (engine, mean of 4 golden runs) | mix 0.9454 vs 0.9485, a4t2 0.9431 vs 0.9454, m8 0.9555 vs 0.9561 | fake quant promised +0.5 points (0.9457 vs 0.9408); rows are Gaussian, so the rms scale is already near optimal |
+| Second round on mlp.2 instead of int8 there (all int4, `orbit_a4t2`) | 0.9454 vs 0.9485 (`mix`), 1 ms faster | int4 on a Gaussian-ized mlp.2 still loses to int8 |
+| All int8 activations (`orbit_a8`) | 0.9826 natalia, 30.6 ms vs SVDQ 29.0 | not faster than SVDQ; `m8w` gets the same agreement faster |
 
 Rotated marginals (`ref/orbit_marginals.py`, natalia_s64, 9 blocks, prefill + denoise tokens; for N(0, 1): excess
 kurtosis 0, 0.63 % of coordinates beyond the outer 4-bit Lloyd-Max level 2.73):
@@ -158,15 +161,19 @@ On the laptop, in `repo/` (branch `exp/orbitquant-b`), inside a GPU slot for eve
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build -j6
 python tools/orbit.py                                   # self-test of the rotation and grids (CPU)
 # engine files (about 1 minute each on the GPU, no calibration data):
-python tools/convert.py $FLUNG_MODEL_DIR out/flung8b_orbit_a4t2w.eng --orbit 4 --orbit-twice mlp.2 --orbit-wmse
-python tools/convert.py $FLUNG_MODEL_DIR out/flung8b_orbit_mixw.eng \
-    --orbit attn.qkv:4,attn.proj:4,mlp.0:4,mlp.2:8 --orbit-wmse
+python tools/convert.py $FLUNG_MODEL_DIR out/flung8b_orbit_mix.eng --orbit attn.qkv:4,attn.proj:4,mlp.0:4,mlp.2:8
+python tools/convert.py $FLUNG_MODEL_DIR out/flung8b_orbit_m8w.eng --orbit attn.qkv:4,attn.proj:4,mlp.0:8,mlp.2:8 --orbit-wmse
+python tools/convert.py $FLUNG_MODEL_DIR out/flung8b_orbit_a4t2.eng --orbit 4 --orbit-twice mlp.2   # all int4
 # kernel checks against a Python reference (tests/make_orbit_case.py OUT N K ABITS NORM ROUNDS):
 python tests/make_orbit_case.py out/t/o.bin 3584 9600 4 1 2 && build/test_orbit out/t/o.bin 2
 # scorecard rows
-tests/replay_golden.sh natalia_s64 out/flung8b_orbit_mixw.eng
-bash eval/orbit/evals.sh orbit_mixw out/flung8b_orbit_mixw.eng      # GSM8K 200 + HumanEval 164, seed 1973, 64 steps
-python eval/compare.py --task gsm8k --steps 64 fast_svdq orbit_mixw
+tests/replay_golden.sh natalia_s64 out/flung8b_orbit_mix.eng
+bash eval/orbit/agree.sh out/flung8b_orbit_mix.eng natalia_s64 natalia_s32 chat0_s64 chat0_s32
+bash eval/orbit/evals.sh orbit_mix_f out/flung8b_orbit_mix.eng 0    # GSM8K 200 + HumanEval 164, seed 1973, 64 steps
+SEEDS=1974,1975 bash eval/orbit/evals.sh orbit_mix_f out/flung8b_orbit_mix.eng 0
+python eval/orbit/scorecard.py orbit_b_svdq orbit_b_gptq orbit_mix_f orbit_m8w_f
+python eval/compare.py --task humaneval --steps 64 fast_svdq orbit_mix_f
+python eval/recall.py --engine out/flung8b_orbit_mix.eng --tag orbit_mix_f --kv-fp8 --sizes 4000 --places start
 # rotated marginals (CPU) and the fake-quant sweeps (GPU)
 python ref/orbit_marginals.py golden/natalia_s64 0,4,8,12,16,20,24,28,33
 bash eval/orbit/study3.sh
