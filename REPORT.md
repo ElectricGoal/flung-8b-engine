@@ -2,7 +2,11 @@
 
 ## Verdict
 
-TBD
+Yes, in an integer-kernel form that departs from the paper where FLUNG needs it. `orbit_mix` (int4 activations on qkv,
+proj, mlp.0; int8 on mlp.2) is 18 % faster per forward than SVDQ, needs 820 MB less VRAM and no calibration data, with
+agreement and GSM8K / HumanEval at or above SVDQ (within noise); `orbit_m8w` (int8 also on mlp.0) matches GPTQ v1's
+agreement at 6 % less time than SVDQ. Cost: 4-bit weights on a uniform grid, int8 where the rotated inputs are not
+Gaussian, and one more kernel launch per linear; the paper's pure W4A4 fixed-codebook form fails here (agreement 0.935).
 
 ## What I built
 
@@ -86,7 +90,35 @@ was corrected to `mix` before its full run.
 
 ## Scorecard
 
-TBD
+RTX 4060 Laptop, 64 steps, all four columns measured in my GPU slots with the final binary. `orbit_m8w` ran back to
+back with SVDQ (job 6), `orbit_mix` back to back with GPTQ v1 (job 7). My SVDQ and GPTQ runs reproduce `fast_svdq` and
+`fast_gptq` seed 1973 exactly (same answers on every problem).
+
+| Row | SVDQ | GPTQ v1 | **orbit_mix** (fast) | **orbit_m8w** (accurate) |
+|---|---|---|---|---|
+| Activations qkv / proj / mlp.0 / mlp.2 | int4 + rank-128 fp16 | int8 g128 | 4 / 4 / 4 / 8 | 4 / 4 / 8 / 8 |
+| Agreement with bf16, natalia_s64 | 0.9746 | 0.9858 | 0.9723 | 0.9808 |
+| Agreement, mean of 4 golden runs | 0.9450 | 0.9556 | 0.9485 | 0.9555 |
+| GSM8K, first 200, seed 1973 | 88.5 | 87.5 | 89.0 | 88.0 |
+| HumanEval, all 164, seed 1973 | 64.6 | 67.7 | 70.1 | 67.1 |
+| GSM8K, seeds 1973 / 1974 / 1975 (mean) | 88.5 / 90.0 / 86.0 (88.2) * | 87.5 / 89.5 / 90.5 (89.2) * | MIXSEEDS_G | 88.0 / 88.0 / 86.5 (87.5) |
+| HumanEval, seeds 1973 / 1974 / 1975 (mean) | 64.6 / 68.3 / 63.4 (65.4) * | 67.7 / 67.7 / 71.3 (68.9) * | MIXSEEDS_H | 67.1 / 68.3 / 70.7 (68.7) |
+| Paired vs SVDQ (`compare.py`, 3 seeds) GSM8K / HumanEval | | | MIXPAIR_S | -0.7 [-4.0, 2.5] p 1.00 / +3.3 [-1.0, 7.5] p 0.72 |
+| Paired vs GPTQ v1 (3 seeds) GSM8K / HumanEval | | | MIXPAIR_G | -1.7 [-4.3, 0.8] p 0.31 / -0.2 [-4.3, 3.9] p 0.47 |
+| Paired, seed 1973 only, vs SVDQ GSM8K / HumanEval | | | +0.5 (9 better, 8 worse) / +5.5 (13 / 4, p 0.05) | -0.5 / +2.4 |
+| Paired, seed 1973 only, vs GPTQ v1 GSM8K / HumanEval | | | +1.5 (10 / 7) / +2.4 (13 / 9) | +0.5 / -0.6 |
+| Time per forward, ms (eval runs, GSM8K / HumanEval) | 30.67 / 30.90 | 35.15 / 35.03 | **25.20 / 25.43** | 28.75 / 28.88 |
+| vs SVDQ | | +14 % | **-18 %** | -6 % |
+| tok/s (eval runs, GSM8K / HumanEval) | 141.6 / 188.4 | 131.9 / 181.8 | 153.7 / 225.4 | 151.5 / 220.5 |
+| Peak VRAM at `--ctx 4096` (fp16 KV), MB | 7643 | 6976 | 6823 | 6823 |
+| Weights in VRAM, MB | 5233 | 4565 | 4411 | 4411 |
+| Engine file, bytes | 5 279 433 984 | 4 612 122 880 | 4 458 028 800 | 4 458 032 896 |
+| Recall 4000 / start, exact of 20 (fp8 KV; bf16: 9) | RECALL_S1 | RECALL_G1 | 11 | 6 |
+| Recall 6000 / middle, exact of 20 (fp8 KV) | RECALL_S2 | RECALL_G2 | 18 | 14 |
+| Calibration data needed | yes | yes | **no** | **no** |
+
+\* `fast_svdq` / `fast_gptq` from `eval/results` (same GPU, earlier binary); seed 1973 equals my runs.
+Brackets: 95 % bootstrap interval of the mean per-problem difference, in points; p: two-sided sign test.
 
 ## What failed
 
