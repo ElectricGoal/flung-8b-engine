@@ -488,7 +488,7 @@
 <section id="results">
 <span class="eyebrow">6 · Measurements</span>
 <h2>Results</h2>
-<p class="lede">Does the squeezed model still give good answers? I gave it well-known exams in math and coding. In short: <b>on math it scores as well as the lab's original. On coding it gets 65.4%, against 68.9% for the original in my setup.</b> That gap could still be luck. The GPTQ v1 weights show no gap there.</p>
+<p class="lede">Does the squeezed model still give good answers? I gave it well-known exams in math and coding. In short: <b>on math it scores as well as the lab's original. On coding it gets 68.5%, against 68.9% for the original in my setup.</b> A gap that small could be luck.</p>
 
 <div class="card" id="exams">
 <h3>The two exams, and how to read the charts</h3>
@@ -558,6 +558,29 @@
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
 </ul>
 <p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 3 of those seeds on the RTX 4060, 5 on an NVIDIA L4. The v2 exams ran on the L4 only, the Orbit exams on the RTX 4060 only. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions">RESULTS.md</a>. How to use the other versions: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+</div>
+
+<div class="card" id="gguf">
+<h3>Against the same model in llama.cpp</h3>
+<p style="margin-top:0">FLUNG 8B can also be run with <b>llama.cpp</b>, a popular program for running models at home. Someone published it for that as <a href="https://huggingface.co/therealluro/Luro-FLUNG-8B-Heretic-GGUF">GGUF files</a>, with the changes llama.cpp needs. I gave three of those files the same two exams on the same laptop (RTX 4060), with the same seeds and settings, and timed every answer. <b>My engine answers in about a third of the time, and the scores are level.</b></p>
+<div class="tw"><table>
+<tr><th></th><th>My engine (Orbit)</th><th>IQ4_XS</th><th>Q4_K_M</th><th>Q3_K_M</th></tr>
+<tr><td>File size</td><td><b>4.46 GB</b></td><td>5.10 GB</td><td>5.86 GB</td><td>4.79 GB</td></tr>
+<tr><td>HumanEval (code)</td><td><b>68.1%</b></td><td>66.3%</td><td>65.9%</td><td>61.2%</td></tr>
+<tr><td>GSM8K (math)</td><td>88.0%</td><td><b>90.0%</b></td><td>89.0%</td><td>89.3%</td></tr>
+<tr><td>Time for one answer, HumanEval</td><td><b>0.96 s</b></td><td>2.99 s</td><td>2.97 s</td><td>3.09 s</td></tr>
+<tr><td>Time for one answer, GSM8K</td><td><b>0.93 s</b></td><td>2.84 s</td><td>3.11 s</td><td>3.42 s</td></tr>
+<tr><td>Passes per block</td><td>25.4</td><td>25.6</td><td>26.5</td><td>26.8</td></tr>
+<tr><td>Time per pass</td><td><b>23.6 ms</b></td><td>69.1 ms</td><td>74.8 ms</td><td>74.7 ms</td></tr>
+<tr><td>GPU memory</td><td>6821 MB</td><td>6722 MB</td><td>7436 MB</td><td><b>6484 MB</b></td></tr>
+</table></div>
+<ul class="dul">
+<li><b>Where does the time go?</b> Both programs write answers of the same length and need the same number of passes to settle a block. The whole difference is the time of one pass: 23.6 ms here, 69 to 75 ms there. One pass here is the work described in <a href="#fast">section 4</a>: weights and activations are both 4-bit whole numbers, and the GPU reads them in the order it uses them.</li>
+<li><b>Are the scores really level?</b> Compared question by question, only one gap is larger than luck: Q3_K_M on HumanEval, 6.9 points lower (−12.2 to −1.6). The GGUF files are 1 to 2 points higher on GSM8K, and each of those ranges includes 0.</li>
+<li><b>It is not exactly the same model.</b> Those files carry a small edit that removes the model's refusals, so the scores compare their edit plus their rounding with my rounding of the original. Read them as a check that the speed was not paid for with wrong answers.</li>
+<li><b>Their best case.</b> I put every layer on the GPU. Left to choose, their program keeps 1 layer (IQ4_XS) or 4 layers (Q4_K_M) on the processor on this 8 GB card, which is slower.</li>
+</ul>
+<p class="cap">164 HumanEval and 200 GSM8K questions, seeds 1973 to 1975, 64 steps, RTX 4060 laptop, llama.cpp at commit 0a06981 with the patch from that repository. Time for one answer runs from sending the prompt to the last token. Passes per block and time per pass are from the first 30 GSM8K questions. I did not test their larger files (they do not fit in 8 GB) or their NVFP4 file, and I did not look inside llama.cpp to see where its time goes. Full numbers and limits: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#compared-with-gguf-files-in-llamacpp">RESULTS.md</a>.</p>
 </div>
 
 <details>

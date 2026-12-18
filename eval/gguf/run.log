@@ -1,0 +1,63 @@
+21:15:31 START orbit humaneval 1973
+21:18:25 START IQ4_XS humaneval 1973
+EXAM luro_IQ4_XS humaneval seed 1973: 107/164 tok/s=64.3 peak=6722 MB
+cmp_orbit                humaneval n= 164 acc= 67.1 ms/forward=23.86 tok/s= 190.4 peak=6821 MB
+21:26:37 START orbit humaneval 1974
+21:29:30 START IQ4_XS humaneval 1974
+EXAM luro_IQ4_XS humaneval seed 1974: 109/164 tok/s=60.3 peak=6722 MB
+cmp_orbit                humaneval n= 164 acc= 68.9 ms/forward=24.30 tok/s= 189.9 peak=6821 MB
+21:38:03 START orbit humaneval 1975
+21:41:01 START IQ4_XS humaneval 1975
+EXAM luro_IQ4_XS humaneval seed 1975: 110/164 tok/s=63.1 peak=6722 MB
+cmp_orbit                humaneval n= 164 acc= 68.3 ms/forward=24.34 tok/s= 183.6 peak=6821 MB
+21:49:14 START orbit gsm8k 1973
+21:52:37 START IQ4_XS gsm8k 1973
+EXAM luro_IQ4_XS gsm8k seed 1973: 180/200 tok/s=46.8 peak=6722 MB
+cmp_orbit                gsm8k     n= 200 acc= 87.5 ms/forward=23.96 tok/s= 140.8 peak=6821 MB
+22:02:05 START orbit gsm8k 1974
+22:05:24 START IQ4_XS gsm8k 1974
+EXAM luro_IQ4_XS gsm8k seed 1974: 180/200 tok/s=46.7 peak=6722 MB
+cmp_orbit                gsm8k     n= 200 acc= 88.5 ms/forward=24.03 tok/s= 143.0 peak=6821 MB
+22:14:45 START orbit gsm8k 1975
+22:18:07 START IQ4_XS gsm8k 1975
+EXAM luro_IQ4_XS gsm8k seed 1975: 180/200 tok/s=45.2 peak=6722 MB
+cmp_orbit                gsm8k     n= 200 acc= 88.0 ms/forward=24.01 tok/s= 141.4 peak=6821 MB
+22:27:56 RUN DONE
+22:27:56 START orbit humaneval 1973
+22:27:57 START Q4_K_M humaneval 1973
+EXAM luro_Q4_K_M humaneval seed 1973: 109/164 tok/s=61.8 peak=7436 MB
+22:36:24 START Q3_K_M humaneval 1973
+EXAM luro_Q3_K_M humaneval seed 1973: 103/164 tok/s=59.7 peak=6484 MB
+cmp_orbit                humaneval n= 164 acc= 67.1 ms/forward=23.86 tok/s= 190.4 peak=6821 MB
+22:45:04 START orbit humaneval 1974
+22:45:05 START Q4_K_M humaneval 1974
+EXAM luro_Q4_K_M humaneval seed 1974: 112/164 tok/s=62.1 peak=7436 MB
+22:53:22 START Q3_K_M humaneval 1974
+EXAM luro_Q3_K_M humaneval seed 1974: 96/164 tok/s=60.7 peak=6484 MB
+cmp_orbit                humaneval n= 164 acc= 68.9 ms/forward=24.30 tok/s= 189.9 peak=6821 MB
+23:01:52 START orbit humaneval 1975
+23:01:52 START Q4_K_M humaneval 1975
+EXAM luro_Q4_K_M humaneval seed 1975: 103/164 tok/s=63.0 peak=7436 MB
+23:10:00 START Q3_K_M humaneval 1975
+EXAM luro_Q3_K_M humaneval seed 1975: 102/164 tok/s=60.2 peak=6484 MB
+cmp_orbit                humaneval n= 164 acc= 68.3 ms/forward=24.34 tok/s= 183.6 peak=6821 MB
+23:18:36 START orbit gsm8k 1973
+23:18:37 START Q4_K_M gsm8k 1973
+EXAM luro_Q4_K_M gsm8k seed 1973: 179/200 tok/s=42.0 peak=7436 MB
+23:29:02 START Q3_K_M gsm8k 1973
+EXAM luro_Q3_K_M gsm8k seed 1973: 181/200 tok/s=38.3 peak=6484 MB
+cmp_orbit                gsm8k     n= 200 acc= 87.5 ms/forward=23.96 tok/s= 140.8 peak=6821 MB
+23:40:32 START orbit gsm8k 1974
+23:40:32 START Q4_K_M gsm8k 1974
+EXAM luro_Q4_K_M gsm8k seed 1974: 175/200 tok/s=41.5 peak=7436 MB
+23:51:02 START Q3_K_M gsm8k 1974
+EXAM luro_Q3_K_M gsm8k seed 1974: 178/200 tok/s=38.7 peak=6484 MB
+cmp_orbit                gsm8k     n= 200 acc= 88.5 ms/forward=24.03 tok/s= 143.0 peak=6821 MB
+00:02:23 START orbit gsm8k 1975
+00:02:24 START Q4_K_M gsm8k 1975
+EXAM luro_Q4_K_M gsm8k seed 1975: 180/200 tok/s=41.4 peak=7436 MB
+00:12:51 START Q3_K_M gsm8k 1975
+EXAM luro_Q3_K_M gsm8k seed 1975: 177/200 tok/s=37.9 peak=6484 MB
+cmp_orbit                gsm8k     n= 200 acc= 88.0 ms/forward=24.01 tok/s= 141.4 peak=6821 MB
+00:24:26 RUN DONE
+ALL RUNS DONE

@@ -23,6 +23,21 @@ The context figures are interpolated under a 7.3 GB budget, which leaves room fo
 
 I also ran the original bf16 model through my own HumanEval setup (same prompts, scorer and 3 seeds). It scores 68.9 on an NVIDIA L4. On the same seeds the engine scores 68.1 (-0.8 points, 95% CI -4.7 to +3.3), so there is no measurable loss ([details](RESULTS.md#humaneval-engine-vs-the-original-bf16-model)).
 
+### Compared with llama.cpp
+
+The same model also exists as [GGUF files for llama.cpp](https://huggingface.co/therealluro/Luro-FLUNG-8B-Heretic-GGUF) (an abliterated edit of FLUNG 8B). Same RTX 4060, same exams, seeds and sampler settings, all layers on the GPU:
+
+| | Orbit, this engine | IQ4_XS | Q4_K_M | Q3_K_M |
+|---|---|---|---|---|
+| File | 4.46 GB | 5.10 GB | 5.86 GB | 4.79 GB |
+| HumanEval (164 problems, 3 seeds) | 68.1 | 66.3 | 65.9 | 61.2 |
+| GSM8K (200 problems, 3 seeds) | 88.0 | 90.0 | 89.0 | 89.3 |
+| Seconds per reply, HumanEval / GSM8K | 0.96 / 0.93 | 2.99 / 2.84 | 2.97 / 3.11 | 3.09 / 3.42 |
+| Time per denoise forward | 23.6 ms | 69.1 ms | 74.8 ms | 74.7 ms |
+| Peak VRAM | 6821 MB | 6722 MB | 7436 MB | 6484 MB |
+
+A reply takes about a third of the time. Both runners need the same number of forwards per block, so the gain is all in the time of one forward. The scores are level, except Q3_K_M on HumanEval (-6.9 points, 95% CI -12.2 to -1.6). The weights are not identical (that model carries an abliteration edit), so read the scores as a check that speed was not bought with accuracy. Details and limits: [RESULTS.md](RESULTS.md#compared-with-gguf-files-in-llamacpp).
+
 ## Requirements
 
 - NVIDIA GPU with sm_89 (main machine: NVIDIA RTX 4060 with 8 GB VRAM, 16 GB RAM, nvcc 13.5; also run on an NVIDIA L4 with CUDA 13.0), CMake, Ninja.

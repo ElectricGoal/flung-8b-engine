@@ -126,3 +126,23 @@ Details: [RESULTS.md](../RESULTS.md#humaneval-engine-vs-the-original-bf16-model)
 `bf16_recall.py` runs the same prompts on the original model. Tags: `bf16`, `gptq`, `svdq`, `orbit` (fp8 KV), `*_fp16` (fp16 KV), `*_gsm8k`,
 `bf16_w4` (official code with GPTQ v1 weights), `d_*` (GPTQ v1 at 4k start: older builds, `--no-a8`, fp16 KV, GPTQ v2).
 Table: [RESULTS.md](../RESULTS.md#recall-in-long-prompts).
+
+## GGUF files in llama.cpp
+`eval/gguf_eval.py` gives the same exams to a GGUF file served by `llama-flung-server` (the llama.cpp patch of
+[Luro-FLUNG-8B-Heretic-GGUF](https://huggingface.co/therealluro/Luro-FLUNG-8B-Heretic-GGUF)): same items, prompts, seeds and grading, rows in the same format (`engine_<tag>_<task>_s64.jsonl`).
+Results are in [RESULTS.md](../RESULTS.md#compared-with-gguf-files-in-llamacpp).
+
+```sh
+git clone https://github.com/ggml-org/llama.cpp && cd llama.cpp && git checkout 0a06981 && git apply ../llama.cpp-flung.patch
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF
+cmake --build build --target llama-flung-cli llama-flung-server && cd ..
+python eval/gguf_eval.py --server llama.cpp/build/bin/llama-flung-server --model gguf/luro-flung-8b-IQ4_XS.gguf \
+  --tag luro_IQ4_XS --task humaneval --he-all --server-args "-ngl 99"
+python eval/gguf/report.py cmp_orbit luro_IQ4_XS luro_Q4_K_M luro_Q3_K_M   # paired comparison, speed, time per reply
+python eval/gguf/cli_stats.py 30 IQ4_XS Q4_K_M Q3_K_M                      # forwards per block, ms per forward
+```
+
+- `eval/gguf/run.sh` is the run behind the table (engine and GGUF files in turn, one seed at a time); `run.log` and `cli.log` are its output.
+- Tags: `cmp_orbit` = the default engine file in that run (its replies equal those of tag `orbit`), `luro_<quant>` = the GGUF files.
+- `-DLLAMA_OPENSSL=OFF` only because the laptop's OpenSSL did not link; the server listens on localhost.
+- Time per reply is the wall time of the HTTP request for GGUF rows and prefill + decode for engine rows.
