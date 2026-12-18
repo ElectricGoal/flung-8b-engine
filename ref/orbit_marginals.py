@@ -60,7 +60,11 @@ def block_inputs(st, i, h, c, pos, past=None):
 def stats(x, perm=True, mix=False):
     d = x.shape[-1]
     p, s = O.rpbh(d)
-    xr = O.rotate(x, p if perm else None, s, q=O.mix(d) if mix else None)
+    if mix == "twice":  # a second RPBH round (own permutation and signs) instead of the dense block mixing
+        p2, s2 = O.rpbh(d, 1)
+        xr = O.rotate(O.rotate(x, p, s), p2, s2)
+    else:
+        xr = O.rotate(x, p if perm else None, s, q=O.mix(d) if mix else None)
     z = xr * math.sqrt(d) / xr.norm(dim=-1, keepdim=True).clamp(min=1e-30)
     m2, m4 = z.pow(2).mean(), z.pow(4).mean()
     rel = lambda q: float((q - xr).norm() / xr.norm())
@@ -90,7 +94,7 @@ def main():
         xd, _ = block_inputs(st, i, hd[key].float(), c_den, pos_d, kv)
         for name in xp:
             x = torch.cat([xp[name], xd[name]])
-            for tag, perm, mix in (("rpbh", True, False), ("noperm", False, False), ("mix", True, True)):
+            for tag, perm, mix in (("rpbh", True, False), ("noperm", False, False), ("mix", True, True), ("twice", True, "twice")):
                 r = stats(x, perm, mix)
                 acc.setdefault((name, tag), []).append(r)
                 if tag == "rpbh":
