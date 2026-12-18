@@ -140,6 +140,8 @@ hf download ElectricGoal/flung-8b-engine --include "gptq_v2/*" --local-dir golde
 python tools/convert.py models/flung-8b out/flung8b_gptq_v2.eng --gptq golden/quant/gptq_v2
 ```
 
+**Experimental on this branch:** a fourth weight set, OrbitQuant, needs no calibration data and takes 22% less time per forward than SVDQ. See [ORBITQUANT.md](ORBITQUANT.md).
+
 ## Where the files are
 
 | File | Where to get it |
