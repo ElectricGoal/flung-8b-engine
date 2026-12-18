@@ -9,6 +9,11 @@ import json
 U, L, A, Q, P, M0, M2 = "uniform", "lloyd", "absmax", "attn.qkv.weight", "attn.proj.weight", "mlp.0.weight", "mlp.2.weight"
 a8 = {"w": L, "a": A, "abits": 8}
 c = {
+ "tw_qpm4n_d4n": {"orbit": {"w": U, "a": U, "abits": 4, "twice": True}},
+ "tw2_qpm4n_d4n": {"orbit": {"w": U, "a": U, "abits": 4, "per": {M2: {"twice": True}}}},
+ "tw_qpm4n_d8": {"orbit": {"w": U, "a": U, "abits": 4, "twice": True, "per": {M2: a8}}},
+ "tw_qm4n_pd8": {"orbit": {"w": U, "a": U, "abits": 4, "twice": True, "per": {M2: a8, P: a8}}},
+ "tw_lloyd_w4a8abs": {"orbit": {"w": L, "a": A, "abits": 8, "twice": True}},
  "mix_qpm4n_d8": {"orbit": {"w": U, "a": U, "abits": 4, "per": {M2: a8}}},
  "mix_qm4n_pd8": {"orbit": {"w": U, "a": U, "abits": 4, "per": {M2: a8, P: a8}}},
  "mix_qpm4abs_d8": {"orbit": {"w": U, "a": A, "abits": 4, "per": {M2: a8}}},

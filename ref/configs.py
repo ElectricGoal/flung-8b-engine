@@ -54,7 +54,7 @@ def orbit_hooks(o: dict, art: Artifacts | None) -> Hooks:
     """OrbitQuant fake quant (tools/orbit.py), quantized in the rotated basis and returned in the original one.
     o: w / a = 'lloyd' | 'uniform' | 'absmax' | 'gptq' (w only) | 'g128' (a only: int8 per token and group, unrotated)
     | None; wbits / abits (4); agroup (0: one scale per token); perm (True; False = block-RHT ablation); rot (True);
-    per: {linear name: overrides}."""
+    twice (False: a second RPBH round, rpbh(d, 1), as --orbit-twice); per: {linear name: overrides}."""
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
     import orbit as O
@@ -64,11 +64,18 @@ def orbit_hooks(o: dict, art: Artifacts | None) -> Hooks:
 
     def rot(c, x):
         perm, sign = O.rpbh(x.shape[-1])
-        return O.rotate(x.float(), perm if c["perm"] else None, sign) if c["rot"] else x.float()
+        if not c["rot"]:
+            return x.float()
+        y = O.rotate(x.float(), perm if c["perm"] else None, sign)
+        return O.rotate(y, *O.rpbh(x.shape[-1], 1)) if c.get("twice") else y
 
     def unrot(c, y):
         perm, sign = O.rpbh(y.shape[-1])
-        return O.unrotate(y, perm if c["perm"] else None, sign) if c["rot"] else y
+        if not c["rot"]:
+            return y
+        if c.get("twice"):
+            y = O.unrotate(y, *O.rpbh(y.shape[-1], 1))
+        return O.unrotate(y, perm if c["perm"] else None, sign)
 
     def weight(layer, name, w):
         c = cfg(name)
