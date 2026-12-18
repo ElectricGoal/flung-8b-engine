@@ -12,7 +12,7 @@ A new weight set, `out/flung8b_orbit.eng`, made without any calibration data. Ag
 - **Exam scores:** not lower. GSM8K is equal, HumanEval is 2.7 points higher (95% CI +0.4 to +4.9, 5 seeds).
 - **Recall in long prompts:** at the level of the original bf16 model on the cells where both were run.
 
-Against GPTQ v1 it is 32% faster per forward with 155 MB less VRAM. Its exam scores are about 1 point lower,
+Against GPTQ v1 it takes 32% less time per forward and 155 MB less VRAM. Its exam scores are about 1 point lower,
 which is inside noise.
 
 ## Numbers
