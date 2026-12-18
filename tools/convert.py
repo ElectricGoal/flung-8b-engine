@@ -199,8 +199,9 @@ def orbit_meta(name: str, k: int, abits: int, astep: str, wgrid: str) -> dict:
     """Rotation of a trunk linear's input: Pi_k of tools/orbit.py. mlp.2's permutation is folded into mlp.0's rows.
     step: 0 = absmax per token; else the paper's fixed grid, sx = rms * step."""
     perm = "" if name.endswith("mlp.2") else f"orbit.perm.{k}"
+    norm = astep == "norm" or (astep == "auto" and abits == 4)
     m = {"perm": perm, "sign": f"orbit.sign.{k}", "hlog": O.block_size(k).bit_length() - 1,
-         "step": O.uniform_step(abits) if astep == "norm" else 0.0}
+         "step": O.uniform_step(abits) if norm else 0.0}
     if abits == 8:
         m["lut"] = orbit_lut() if wgrid == "lloyd" else [2 * u - 15 for u in range(16)]
     return m
@@ -445,7 +446,8 @@ def main():
     ap.add_argument("--svdq-ops", default="attn.qkv,attn.proj,mlp.0,mlp.2", help="which trunk linears use --svdq")
     ap.add_argument("--orbit", help="trunk linears as OrbitQuant (rotated, per-row / per-token scales): activation bits, "
                     "one number or per linear, e.g. attn.qkv:4,attn.proj:8,mlp.0:4,mlp.2:8")
-    ap.add_argument("--orbit-astep", default="absmax", choices=["absmax", "norm"], help="token scale: absmax, or the paper's rms grid")
+    ap.add_argument("--orbit-astep", default="auto", choices=["auto", "absmax", "norm"],
+                    help="token scale: absmax, or the paper's fixed grid (rms * step); auto: the grid for int4, absmax for int8")
     ap.add_argument("--orbit-wgrid", default="lloyd", choices=["lloyd", "uniform"], help="weight codebook of 8-bit-activation linears")
     ap.add_argument("--layers", type=int, default=None, help="debug: only convert this many blocks")
     args = ap.parse_args()
