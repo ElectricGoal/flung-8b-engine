@@ -103,10 +103,10 @@ back with SVDQ (job 6), `orbit_mix` back to back with GPTQ v1 (job 7). My SVDQ a
 | Agreement, mean of 4 golden runs | 0.9450 | 0.9556 | 0.9485 | 0.9555 |
 | GSM8K, first 200, seed 1973 | 88.5 | 87.5 | 89.0 | 88.0 |
 | HumanEval, all 164, seed 1973 | 64.6 | 67.7 | 70.1 | 67.1 |
-| GSM8K, seeds 1973 / 1974 / 1975 (mean) | 88.5 / 90.0 / 86.0 (88.2) * | 87.5 / 89.5 / 90.5 (89.2) * | MIXSEEDS_G | 88.0 / 88.0 / 86.5 (87.5) |
-| HumanEval, seeds 1973 / 1974 / 1975 (mean) | 64.6 / 68.3 / 63.4 (65.4) * | 67.7 / 67.7 / 71.3 (68.9) * | MIXSEEDS_H | 67.1 / 68.3 / 70.7 (68.7) |
-| Paired vs SVDQ (`compare.py`, 3 seeds) GSM8K / HumanEval | | | MIXPAIR_S | -0.7 [-4.0, 2.5] p 1.00 / +3.3 [-1.0, 7.5] p 0.72 |
-| Paired vs GPTQ v1 (3 seeds) GSM8K / HumanEval | | | MIXPAIR_G | -1.7 [-4.3, 0.8] p 0.31 / -0.2 [-4.3, 3.9] p 0.47 |
+| GSM8K, seeds 1973 / 1974 / 1975 (mean) | 88.5 / 90.0 / 86.0 (88.2) * | 87.5 / 89.5 / 90.5 (89.2) * | 89.0 / 87.5 / 88.5 (88.3) | 88.0 / 88.0 / 86.5 (87.5) |
+| HumanEval, seeds 1973 / 1974 / 1975 (mean) | 64.6 / 68.3 / 63.4 (65.4) * | 67.7 / 67.7 / 71.3 (68.9) * | 70.1 / 66.5 / 67.7 (68.1) | 67.1 / 68.3 / 70.7 (68.7) |
+| Paired vs SVDQ (`compare.py`, 3 seeds) GSM8K / HumanEval | | | +0.2 [-3.2, 3.5] p 0.86 / +2.6 [-1.4, 6.7] p 0.86 | -0.7 [-4.0, 2.5] p 1.00 / +3.3 [-1.0, 7.5] p 0.72 |
+| Paired vs GPTQ v1 (3 seeds) GSM8K / HumanEval | | | -0.8 [-3.7, 2.0] p 0.84 / -0.8 [-4.7, 2.9] p 0.71 | -1.7 [-4.3, 0.8] p 0.31 / -0.2 [-4.3, 3.9] p 0.47 |
 | Paired, seed 1973 only, vs SVDQ GSM8K / HumanEval | | | +0.5 (9 better, 8 worse) / +5.5 (13 / 4, p 0.05) | -0.5 / +2.4 |
 | Paired, seed 1973 only, vs GPTQ v1 GSM8K / HumanEval | | | +1.5 (10 / 7) / +2.4 (13 / 9) | +0.5 / -0.6 |
 | Time per forward, ms (eval runs, GSM8K / HumanEval) | 30.67 / 30.90 | 35.15 / 35.03 | **25.20 / 25.43** | 28.75 / 28.88 |
@@ -188,9 +188,9 @@ are in `eval/orbit/logs/`.
 
 ## Not done and risks
 
-- One seed (1973) for the fast variant's full runs unless noted in the scorecard; the paired differences to SVDQ and
-  GPTQ v1 are all within noise (sign tests p > 0.3). Single-seed GSM8K / HumanEval differences of 1 to 3 points are
-  not evidence either way.
+- All GSM8K / HumanEval differences to SVDQ and GPTQ v1 are within noise (three seeds, 95 % intervals contain 0, sign
+  tests p > 0.3). The claim is "not worse than SVDQ", not "better". The recall cells are the only clear accuracy gain
+  (11 vs 1 and 18 vs 7 of 20), on 20 prompts per cell and one seed.
 - Agreement differences between variants are small (0.3 to 1 point); natalia_s64 alone ranked them differently from
   the four-run mean (for example `mix` 0.9771 with the earlier binary, 0.9723 with the final one). I picked by the
   four-run mean.
