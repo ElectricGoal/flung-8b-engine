@@ -50,13 +50,66 @@ def smooth_scale(art: Artifacts, layer: int, name: str, w: torch.Tensor, alpha: 
     return (xmax.pow(alpha) / wmax.pow(1 - alpha)).clamp(min=1e-5)
 
 
+def orbit_hooks(o: dict, art: Artifacts | None) -> Hooks:
+    """OrbitQuant fake quant (tools/orbit.py), quantized in the rotated basis and returned in the original one.
+    o: w / a = 'lloyd' | 'uniform' | 'absmax' | 'gptq' (w only) | 'g128' (a only: int8 per token and group, unrotated)
+    | None; wbits / abits (4); agroup (0: one scale per token); perm (True; False = block-RHT ablation); rot (True);
+    twice (False: a second RPBH round, rpbh(d, 1), as --orbit-twice); per: {linear name: overrides}."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import orbit as O
+
+    def cfg(name):
+        return {"wbits": 4, "abits": 4, "perm": True, "rot": True, **o, **o.get("per", {}).get(name, {})}
+
+    def rot(c, x):
+        perm, sign = O.rpbh(x.shape[-1])
+        if not c["rot"]:
+            return x.float()
+        y = O.rotate(x.float(), perm if c["perm"] else None, sign)
+        return O.rotate(y, *O.rpbh(x.shape[-1], 1)) if c.get("twice") else y
+
+    def unrot(c, y):
+        perm, sign = O.rpbh(y.shape[-1])
+        if not c["rot"]:
+            return y
+        if c.get("twice"):
+            y = O.unrotate(y, *O.rpbh(y.shape[-1], 1))
+        return O.unrotate(y, perm if c["perm"] else None, sign)
+
+    def weight(layer, name, w):
+        c = cfg(name)
+        if c.get("w") is None:
+            return w
+        if c["w"] == "gptq":
+            return art.gptq_weight(layer, name).to(w.dtype)
+        out = torch.empty_like(w)
+        for i in range(0, w.shape[0], 4096):  # bound the fp32 temporaries
+            out[i:i + 4096] = unrot(c, O.quant_rows(rot(c, w[i:i + 4096]), c["wbits"], c["w"])).to(w.dtype)
+        return out
+
+    def act(layer, name, x):
+        c = cfg(name)
+        if c.get("a") is None:
+            return x
+        if c["a"] == "g128":
+            g = x.float().unflatten(-1, (-1, 128))
+            return Q.act_int8(g).flatten(-2).to(x.dtype)
+        return unrot(c, O.quant_rows(rot(c, x), c["abits"], c["a"], group=c.get("agroup", 0))).to(x.dtype)
+
+    return Hooks(weight=weight, act=act)
+
+
 def make_hooks(spec: dict, art: Artifacts | None = None) -> Hooks:
     """spec keys:
+    orbit: OrbitQuant config, see orbit_hooks
     w: None | 'rtn' | 'awq' | 'gptq'        trunk weight quant (int4 g128)
     a8: None | 'all' | 'no_down' | 'smooth_down'   per-token int8 activations on trunk linears
     layers: optional set of layers the weight quant applies to; linears: optional set of names
     head: None | 'w8' | 'w4';  kv: None | 'fp8'
     """
+    if "orbit" in spec:
+        return orbit_hooks(spec["orbit"], art)
     w_mode, a8 = spec.get("w"), spec.get("a8")
     w8 = {(int(l), n) for l, n in spec.get("w8", [])}  # (layer, name) pairs kept at W8 (converter RTN g128)
     w8_layers, w8_names = set(spec.get("w8_layers", [])), set(spec.get("w8_names", []))

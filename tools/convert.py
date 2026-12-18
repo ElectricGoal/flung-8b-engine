@@ -4,7 +4,7 @@
 Streams tensor by tensor with plain reads; peak RSS is reported in RESULTS.md.
 Format: see PLAN.md "Engine weight format". Usage:
   python tools/convert.py models/flung-8b out/flung8b.eng [--recipe recipe.json] [--gptq golden/quant/gptq]
-      [--svdq out/svdq --svdq-ops attn.qkv,attn.proj,mlp.0,mlp.2]
+      [--svdq out/svdq --svdq-ops attn.qkv,attn.proj,mlp.0,mlp.2] [--orbit]
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import sys
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+import orbit as O
 
 MAGIC = b"FLUNGENG"
 VERSION = 1
@@ -184,18 +186,52 @@ def linear_bits(name: str, recipe: dict) -> int:
     raise KeyError(name)
 
 
-def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict, svdq: "Svdq"):
+TRUNK_RE = r"blocks\.(\d+)\.(attn\.qkv|attn\.proj|mlp\.0|mlp\.2)"
+
+
+def orbit_lut() -> list[int]:
+    """abits 8: the paper's 4-bit Lloyd-Max codebook for N(0, 1), scaled so the outer level is 127 and rounded to int8."""
+    c = O.lloyd_max(4)
+    return [int(round(float(v) * 127 / float(c[-1]))) for v in c]
+
+
+def orbit_meta(name: str, k: int, abits: int, astep: str, wgrid: str, twice: bool = False, wmse: bool = False) -> dict:
+    """Rotation of a trunk linear's input: Pi_k of tools/orbit.py. mlp.2's permutation is folded into mlp.0's rows.
+    step: 0 = absmax per token; else the paper's fixed grid, sx = rms * step. twice (not in the paper): a second RPBH round
+    (own permutation and signs, rpbh(k, 1)) after the first, so an outlier channel spreads over all k coordinates, not one block."""
+    perm = "" if name.endswith("mlp.2") else f"orbit.perm.{k}"
+    norm = astep == "norm" or (astep == "auto" and abits == 4)
+    m = {"perm": perm, "sign": f"orbit.sign.{k}", "hlog": O.block_size(k).bit_length() - 1,
+         "step": O.uniform_step(abits) if norm else 0.0}
+    if wmse:
+        m["wmse"] = True
+    if twice:
+        m |= {"perm2": f"orbit.perm2.{k}", "sign2": f"orbit.sign2.{k}"}
+    if abits == 8:
+        m["lut"] = orbit_lut() if wgrid == "lloyd" else [2 * u - 15 for u in range(16)]
+    return m
+
+
+def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict, svdq: "Svdq", orbit: dict | None = None):
     """Ordered list of (name, dtype, shape, nbytes) plus linear metadata."""
     d, L, V = cfg["d_model"], cfg["depth"], cfg["vocab_size"]
     tensors, linears = [], {}
 
     def add(name, dtype, shape):
-        size = {"u8": 1, "f16": 2, "f32": 4, "f64": 8}[dtype] * int(np.prod(shape))
+        size = {"u8": 1, "f16": 2, "f32": 4, "f64": 8, "i32": 4}[dtype] * int(np.prod(shape))
         tensors.append((name, dtype, list(shape), size))
 
     def add_linear(name, n, k):
         bits = linear_bits(name, recipe)
         assert n % 128 == 0 and k % GROUP == 0, (name, n, k)
+        if orbit and re.fullmatch(TRUNK_RE, name):
+            op = re.fullmatch(TRUNK_RE, name).group(2)
+            linears[name] = {"bits": 4, "abits": orbit["abits"][op], "N": n, "K": k, "group": 0,
+                             "orbit": orbit_meta(name, k, orbit["abits"][op], orbit["astep"], orbit["wgrid"], op in orbit["twice"],
+                                                orbit["wmse"])}
+            add(f"{name}.qweight", "u8", [n * k // 2])
+            add(f"{name}.wc", "f32", [n, 2])
+            return
         if svdq.has(name):
             abits, r = svdq.shape(name)
             g = 64 if abits == 4 else GROUP
@@ -226,6 +262,14 @@ def plan_tensors(cfg: dict, st: SafeTensors, recipe: dict, svdq: "Svdq"):
             add_linear(f"blocks.{i}.{lin}", n, k)
     add_linear("output_head.proj", V, d)
     add("output_head.bias", "f32", [V])
+    if orbit:
+        for k in (d, 9600):
+            if k == d:
+                add(f"orbit.perm.{k}", "i32", [k])
+            add(f"orbit.sign.{k}", "f32", [k])
+            if any(m.get("orbit", {}).get("perm2") == f"orbit.perm2.{k}" for m in linears.values()):
+                add(f"orbit.perm2.{k}", "i32", [k])
+                add(f"orbit.sign2.{k}", "f32", [k])
     for steps in STEPS_SETS:
         add(f"mod.s{steps}", "f16", [steps, L, 6, d])
         add(f"sched.s{steps}", "f64", [steps, 5])
@@ -252,7 +296,7 @@ class Writer:
 
     def put(self, name: str, t: torch.Tensor):
         e = self.index[name]
-        dt = {"u8": torch.uint8, "f16": torch.float16, "f32": torch.float32, "f64": torch.float64}[e["dtype"]]
+        dt = {"u8": torch.uint8, "f16": torch.float16, "f32": torch.float32, "f64": torch.float64, "i32": torch.int32}[e["dtype"]]
         assert t.dtype == dt, (name, t.dtype, dt)
         b = t.contiguous().view(torch.uint8).numpy().tobytes() if t.numel() else b""
         assert len(b) == e["nbytes"], (name, len(b), e["nbytes"])
@@ -333,8 +377,70 @@ def svdq_tensors(q, scale, zero, smooth, down, up) -> dict[str, torch.Tensor]:
     return out
 
 
+MSE_MULTS = torch.linspace(0.7, 1.5, 33).tolist()
+
+
+def orbit_quant(w: torch.Tensor, perm, sign, lut: list[int] | None = None, r2=None, mse: bool = False):
+    """Rows of w [N, K] rotated (W Pi^T), one scale per row (src/gemm_orbit.cu). Returns u uint8 [N, K] 4-bit codes,
+    wc f32 [N, 2], relerr.  lut None (int4 GEMM): midrise codes j = floor(w' / sw) in [-8, 8), u = j + 8, sw = rms * step,
+    wc = {sw, 1/2 sum u - 15/4 K}.  lut (int8 GEMM): u = nearest codebook entry lut[u] * sw, sw = rms * c_max / 127 for the
+    Lloyd-Max codebook (= 1/2 rms * step for the uniform one), wc = {sw, 0}. r2: (perm, sign) of a second RPBH round.
+    mse: per row, sw times the multiplier in MSE_MULTS with the least squared error on the row itself (data-free)."""
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    k = w.shape[1]
+    if lut is not None:
+        lv = torch.tensor(lut, dtype=torch.float32, device=dev)
+        unit = float(O.lloyd_max(4)[-1]) / 127 if lut[0] != -15 else O.uniform_step(4) / 2
+        cuts = (lv[1:] + lv[:-1]) / 2
+    us, wcs, err, ref = [], [], 0.0, 0.0
+    for i in range(0, w.shape[0], 2048):
+        wr = O.rotate(w[i:i + 2048].to(dev), perm, sign)
+        if r2 is not None:
+            wr = O.rotate(wr, *r2)
+        rms = wr.norm(dim=1) / math.sqrt(k)
+
+        def q(sw):  # codes u and dequantized rows for row scales sw
+            if lut is None:
+                j = torch.floor(wr / sw.clamp(min=1e-30)[:, None]).clamp(-8, 7)
+                return (j + 8).to(torch.uint8), (j + 0.5) * sw[:, None]
+            u = torch.bucketize(wr / sw.clamp(min=1e-30)[:, None], cuts).to(torch.uint8)
+            return u, lv[u.long()] * sw[:, None]
+
+        sw = rms * (O.uniform_step(4) if lut is None else unit)
+        if mse:
+            best, berr = sw, (q(sw)[1] - wr).pow(2).sum(1)
+            for m in MSE_MULTS:
+                e = (q(sw * m)[1] - wr).pow(2).sum(1)
+                best, berr = torch.where(e < berr, sw * m, best), torch.minimum(e, berr)
+            sw = best
+        u, deq = q(sw)
+        cw = 0.5 * u.sum(1, dtype=torch.float64).float() - 3.75 * k if lut is None else torch.zeros_like(sw)
+        err += float((deq - wr).pow(2).sum())
+        ref += float(wr.pow(2).sum())
+        us.append(u.cpu())
+        wcs.append(torch.stack([sw, cw], 1).cpu())
+    return torch.cat(us), torch.cat(wcs), math.sqrt(err / ref)
+
+
+def pair_rows(t: torch.Tensor) -> torch.Tensor:
+    """mlp.0 rows [gate | up] -> per 32 rows: 16 gate rows, then the 16 up rows of the same hidden units (gemm_orbit.cu GLU)."""
+    h = t.shape[0] // 2
+    return torch.stack([t[:h].reshape(h // 16, 16, *t.shape[1:]), t[h:].reshape(h // 16, 16, *t.shape[1:])], 1).reshape(t.shape)
+
+
 def convert_linear(w: Writer, st: SafeTensors, name: str, meta: dict, src: str, gptq: Gptq, svdq: Svdq):
     bits = meta["bits"]
+    if "orbit" in meta:
+        wt = st.get(src)
+        perm, sign = O.rpbh(meta["K"])
+        if name.endswith("mlp.0"):  # mlp.2's input permutation, then the GLU pairing
+            p9 = O.rpbh(wt.shape[0] // 2)[0]
+            wt = pair_rows(torch.cat([wt[: wt.shape[0] // 2][p9], wt[wt.shape[0] // 2:][p9]]))
+        u, wc, err = orbit_quant(wt, perm, sign, meta["orbit"].get("lut"), O.rpbh(meta["K"], 1) if "perm2" in meta["orbit"] else None,
+                                 meta["orbit"].get("wmse", False))
+        w.put(f"{name}.qweight", pack_a4(u))
+        w.put(f"{name}.wc", wc)
+        return err
     if "abits" in meta:
         for k, t in svdq_tensors(*(svdq.get(name, k) for k in ("q", "scale", "zero", "smooth", "down", "up"))).items():
             w.put(f"{name}.{k}", t)
@@ -360,9 +466,16 @@ def main():
     ap.add_argument("--gptq", help="dir with the GPTQ codes L{ii}.safetensors (used for 4-bit trunk linears)")
     ap.add_argument("--svdq", help="dir with the 4-bit + low-rank linears of ref/svdq_run.py")
     ap.add_argument("--svdq-ops", default="attn.qkv,attn.proj,mlp.0,mlp.2", help="which trunk linears use --svdq")
+    ap.add_argument("--orbit", help="trunk linears as OrbitQuant (rotated, per-row / per-token scales): activation bits, "
+                    "one number or per linear, e.g. attn.qkv:4,attn.proj:8,mlp.0:4,mlp.2:8")
+    ap.add_argument("--orbit-astep", default="auto", choices=["auto", "absmax", "norm"],
+                    help="token scale: absmax, or the paper's fixed grid (rms * step); auto: the grid for int4, absmax for int8")
+    ap.add_argument("--orbit-wmse", action="store_true", help="per-row weight scale by least squared error on the row (data-free)")
+    ap.add_argument("--orbit-twice", default="", help="linears with a second RPBH round, e.g. mlp.2 or attn.qkv,attn.proj,mlp.0,mlp.2")
+    ap.add_argument("--orbit-wgrid", default="lloyd", choices=["lloyd", "uniform"], help="weight codebook of 8-bit-activation linears")
     ap.add_argument("--layers", type=int, default=None, help="debug: only convert this many blocks")
     args = ap.parse_args()
-    torch.set_num_threads(os.cpu_count() or 8)
+    torch.set_num_threads(int(os.environ.get("CONVERT_THREADS", os.cpu_count() or 8)))
 
     st = SafeTensors(os.path.join(args.model_dir, "model.safetensors"))
     cfg = load_config(args.model_dir)
@@ -370,7 +483,15 @@ def main():
         cfg["depth"] = args.layers
     recipe = json.load(open(args.recipe)) if args.recipe else {}
     gptq, svdq = Gptq(args.gptq), Svdq(args.svdq, args.svdq_ops)
-    tensors, linears = plan_tensors(cfg, st, recipe, svdq)
+    orbit = None
+    if args.orbit:
+        ops = ("attn.qkv", "attn.proj", "mlp.0", "mlp.2")
+        ab = dict.fromkeys(ops, int(args.orbit)) if args.orbit.isdigit() else {k: int(v) for k, v in (x.split(":") for x in args.orbit.split(","))}
+        assert set(ab) == set(ops) and set(ab.values()) <= {4, 8}, args.orbit
+        twice = set(filter(None, args.orbit_twice.split(",")))
+        assert twice <= set(ops), args.orbit_twice
+        orbit = {"abits": ab, "astep": args.orbit_astep, "wgrid": args.orbit_wgrid, "twice": twice, "wmse": args.orbit_wmse}
+    tensors, linears = plan_tensors(cfg, st, recipe, svdq, orbit)
     w = Writer(args.out, {"config": cfg, "linears": linears, "group": GROUP, "steps_sets": list(STEPS_SETS)}, tensors)
     L, d = cfg["depth"], cfg["d_model"]
 
@@ -400,6 +521,16 @@ def main():
     w.put("mod.clean", mods["clean"])
     print("head relerr", convert_linear(w, st, "output_head.proj", linears["output_head.proj"], "output_head.proj.weight", gptq, svdq), flush=True)
     w.put("output_head.bias", st.get("output_head.proj.bias"))
+    if args.orbit:
+        for k in (d, 9600):
+            perm, sign = O.rpbh(k)
+            if k == d:
+                w.put(f"orbit.perm.{k}", perm.to(torch.int32))
+            w.put(f"orbit.sign.{k}", sign.float())
+            if any(n == f"orbit.perm2.{k}" for n, *_ in tensors):
+                p2, s2 = O.rpbh(k, 1)
+                w.put(f"orbit.perm2.{k}", p2.to(torch.int32))
+                w.put(f"orbit.sign2.{k}", s2.float())
     w.close()
     print("wrote", args.out, os.path.getsize(args.out) / 1e9, "GB")
 
