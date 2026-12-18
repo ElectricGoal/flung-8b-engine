@@ -47,8 +47,8 @@ directly in the tensor-core fragment order. The rotation cancels in W' x' = W x;
    Hadamard spreads them over all 9600 (kurtosis 0.08). Cost: one more shared-memory gather and transform in the
    prep kernel.
 4. int4 and int8 activations are chosen per linear type (`--orbit attn.qkv:4,...`): mlp.0 and mlp.2 are the inputs
-   where 4-bit activations cost the most (fake quant, from all int8 at 0.9636: int4 on mlp.0 alone costs 1.1 points of
-   agreement, on qkv alone 0.7, on qkv + proj + mlp.0 2.3).
+   where 4-bit activations cost the most (fake quant, from all int8 at 0.9636: int4 with its uniform weight grid on
+   mlp.0 alone costs 1.1 points of agreement, on qkv alone 0.7, on qkv + proj + mlp.0 2.3).
 5. Optional per-row weight scale by least squared error on the row (`--orbit-wmse`, 33 multipliers of the rms scale,
    still data-free). No measurable effect in the engine (What failed).
 6. The modulation (adaLN) projections stay as they are in the other engines (precomputed per step), like the paper.
