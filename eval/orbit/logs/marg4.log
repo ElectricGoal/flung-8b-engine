@@ -1,0 +1,57 @@
+L00 attn.qkv  kurt 0.0771 out4 0.0068 out8 0.0001 zmax 3.8326 a4norm 0.1096 a4abs 0.1475 a8norm 0.0106 a8abs 0.0087
+L00 attn.qkv  weight rows: kurt 0.0090 out4 0.00638 zmax 3.782
+L00 attn.proj kurt 0.1062 out4 0.0072 out8 0.0002 zmax 3.9633 a4norm 0.1099 a4abs 0.1530 a8norm 0.0100 a8abs 0.0090
+L00 attn.proj weight rows: kurt 0.0017 out4 0.00632 zmax 3.766
+L00 mlp.0     kurt -0.0210 out4 0.0061 out8 0.0001 zmax 3.6901 a4norm 0.1062 a4abs 0.1420 a8norm 0.0094 a8abs 0.0084
+L00 mlp.0     weight rows: kurt 0.0010 out4 0.00630 zmax 3.773
+L00 mlp.2     kurt 6.9025 out4 0.0154 out8 0.0053 zmax 5.3633 a4norm 0.3882 a4abs 0.2730 a8norm 0.2459 a8abs 0.0142
+L00 mlp.2     weight rows: kurt 0.0034 out4 0.00633 zmax 4.019
+L04 attn.qkv  kurt 0.8317 out4 0.0150 out8 0.0001 zmax 3.7656 a4norm 0.1226 a4abs 0.1459 a8norm 0.0091 a8abs 0.0086
+L04 attn.proj kurt 0.0670 out4 0.0065 out8 0.0002 zmax 4.0978 a4norm 0.1108 a4abs 0.1591 a8norm 0.0110 a8abs 0.0094
+L04 mlp.0     kurt 0.0405 out4 0.0067 out8 0.0001 zmax 3.6916 a4norm 0.1073 a4abs 0.1427 a8norm 0.0091 a8abs 0.0084
+L04 mlp.2     kurt 22.1505 out4 0.0204 out8 0.0114 zmax 6.9193 a4norm 0.6354 a4abs 0.4507 a8norm 0.4686 a8abs 0.0188
+L08 attn.qkv  kurt 0.5600 out4 0.0118 out8 0.0002 zmax 3.9397 a4norm 0.1173 a4abs 0.1514 a8norm 0.0099 a8abs 0.0089
+L08 attn.proj kurt 0.0787 out4 0.0066 out8 0.0003 zmax 4.0473 a4norm 0.1105 a4abs 0.1523 a8norm 0.0099 a8abs 0.0090
+L08 mlp.0     kurt 0.1457 out4 0.0079 out8 0.0001 zmax 3.8319 a4norm 0.1108 a4abs 0.1484 a8norm 0.0095 a8abs 0.0087
+L08 mlp.2     kurt 3.6366 out4 0.0205 out8 0.0058 zmax 5.4297 a4norm 0.2696 a4abs 0.2204 a8norm 0.1125 a8abs 0.0129
+L12 attn.qkv  kurt -0.0568 out4 0.0057 out8 0.0000 zmax 3.6457 a4norm 0.1059 a4abs 0.1428 a8norm 0.0091 a8abs 0.0084
+L12 attn.proj kurt 0.0784 out4 0.0074 out8 0.0001 zmax 3.8326 a4norm 0.1099 a4abs 0.1473 a8norm 0.0093 a8abs 0.0087
+L12 mlp.0     kurt 0.0817 out4 0.0071 out8 0.0001 zmax 3.6469 a4norm 0.1083 a4abs 0.1446 a8norm 0.0093 a8abs 0.0085
+L12 mlp.2     kurt 9.8318 out4 0.0165 out8 0.0082 zmax 7.1438 a4norm 0.2448 a4abs 0.2245 a8norm 0.1157 a8abs 0.0132
+L16 attn.qkv  kurt 0.0484 out4 0.0066 out8 0.0001 zmax 3.7088 a4norm 0.1076 a4abs 0.1444 a8norm 0.0093 a8abs 0.0085
+L16 attn.proj kurt -0.0037 out4 0.0063 out8 0.0001 zmax 3.7601 a4norm 0.1073 a4abs 0.1447 a8norm 0.0091 a8abs 0.0085
+L16 mlp.0     kurt 0.0789 out4 0.0066 out8 0.0001 zmax 3.7672 a4norm 0.1082 a4abs 0.1457 a8norm 0.0092 a8abs 0.0086
+L16 mlp.2     kurt 1.6224 out4 0.0137 out8 0.0024 zmax 4.9201 a4norm 0.1789 a4abs 0.1969 a8norm 0.0629 a8abs 0.0116
+L20 attn.qkv  kurt 0.0392 out4 0.0063 out8 0.0001 zmax 3.7994 a4norm 0.1081 a4abs 0.1457 a8norm 0.0092 a8abs 0.0086
+L20 attn.proj kurt -0.0248 out4 0.0060 out8 0.0000 zmax 3.6996 a4norm 0.1066 a4abs 0.1433 a8norm 0.0092 a8abs 0.0084
+L20 mlp.0     kurt 0.0112 out4 0.0062 out8 0.0001 zmax 3.7211 a4norm 0.1068 a4abs 0.1444 a8norm 0.0092 a8abs 0.0085
+L20 mlp.2     kurt 2.7217 out4 0.0183 out8 0.0038 zmax 5.2020 a4norm 0.2348 a4abs 0.2151 a8norm 0.0969 a8abs 0.0126
+L24 attn.qkv  kurt 0.0322 out4 0.0067 out8 0.0001 zmax 3.7722 a4norm 0.1078 a4abs 0.1455 a8norm 0.0091 a8abs 0.0086
+L24 attn.proj kurt 0.0065 out4 0.0066 out8 0.0001 zmax 3.7828 a4norm 0.1082 a4abs 0.1460 a8norm 0.0095 a8abs 0.0086
+L24 mlp.0     kurt -0.0039 out4 0.0061 out8 0.0001 zmax 3.6826 a4norm 0.1064 a4abs 0.1433 a8norm 0.0092 a8abs 0.0084
+L24 mlp.2     kurt 4.6725 out4 0.0192 out8 0.0053 zmax 5.6570 a4norm 0.3261 a4abs 0.2517 a8norm 0.1849 a8abs 0.0134
+L28 attn.qkv  kurt 0.0296 out4 0.0064 out8 0.0001 zmax 3.7301 a4norm 0.1075 a4abs 0.1449 a8norm 0.0093 a8abs 0.0085
+L28 attn.proj kurt 0.0133 out4 0.0063 out8 0.0001 zmax 3.7782 a4norm 0.1073 a4abs 0.1456 a8norm 0.0095 a8abs 0.0086
+L28 mlp.0     kurt 0.0660 out4 0.0071 out8 0.0001 zmax 3.7380 a4norm 0.1075 a4abs 0.1445 a8norm 0.0092 a8abs 0.0085
+L28 mlp.2     kurt 4.5982 out4 0.0166 out8 0.0033 zmax 5.0603 a4norm 0.2787 a4abs 0.2170 a8norm 0.1543 a8abs 0.0123
+L33 attn.qkv  kurt 0.0648 out4 0.0070 out8 0.0001 zmax 3.7367 a4norm 0.1079 a4abs 0.1439 a8norm 0.0090 a8abs 0.0085
+L33 attn.proj kurt 0.0243 out4 0.0069 out8 0.0000 zmax 3.6895 a4norm 0.1076 a4abs 0.1420 a8norm 0.0089 a8abs 0.0084
+L33 mlp.0     kurt 0.1816 out4 0.0080 out8 0.0002 zmax 3.8853 a4norm 0.1123 a4abs 0.1511 a8norm 0.0099 a8abs 0.0089
+L33 mlp.2     kurt 2.0268 out4 0.0142 out8 0.0015 zmax 4.6595 a4norm 0.2880 a4abs 0.2210 a8norm 0.1893 a8abs 0.0127
+mean over layers (rows: prefill + denoise tokens); gaussian: kurt 0, out4 0.0063, out8 8.1e-05
+attn.qkv  rpbh   kurt 0.1807 out4 0.0080 out8 0.0001 zmax 3.7701 a4norm 0.1105 a4abs 0.1458 a8norm 0.0094 a8abs 0.0086
+attn.qkv  noperm kurt 0.1696 out4 0.0079 out8 0.0001 zmax 3.7728 a4norm 0.1106 a4abs 0.1460 a8norm 0.0094 a8abs 0.0086
+attn.qkv  mix    kurt -0.0668 out4 0.0057 out8 0.0001 zmax 3.6820 a4norm 0.1061 a4abs 0.1425 a8norm 0.0091 a8abs 0.0084
+attn.qkv  twice  kurt -0.0020 out4 0.0063 out8 0.0001 zmax 3.7751 a4norm 0.1074 a4abs 0.1456 a8norm 0.0094 a8abs 0.0086
+attn.proj rpbh   kurt 0.0384 out4 0.0066 out8 0.0001 zmax 3.8501 a4norm 0.1087 a4abs 0.1481 a8norm 0.0096 a8abs 0.0087
+attn.proj noperm kurt 0.8134 out4 0.0120 out8 0.0010 zmax 4.3956 a4norm 0.1414 a4abs 0.1748 a8norm 0.0285 a8abs 0.0103
+attn.proj mix    kurt 0.0197 out4 0.0065 out8 0.0001 zmax 3.8087 a4norm 0.1078 a4abs 0.1467 a8norm 0.0093 a8abs 0.0086
+attn.proj twice  kurt -0.0136 out4 0.0062 out8 0.0001 zmax 3.7836 a4norm 0.1073 a4abs 0.1460 a8norm 0.0095 a8abs 0.0086
+mlp.0     rpbh   kurt 0.0645 out4 0.0069 out8 0.0001 zmax 3.7394 a4norm 0.1082 a4abs 0.1452 a8norm 0.0093 a8abs 0.0085
+mlp.0     noperm kurt 0.1107 out4 0.0074 out8 0.0001 zmax 3.8134 a4norm 0.1096 a4abs 0.1475 a8norm 0.0096 a8abs 0.0087
+mlp.0     mix    kurt -0.0554 out4 0.0058 out8 0.0000 zmax 3.6707 a4norm 0.1059 a4abs 0.1419 a8norm 0.0091 a8abs 0.0083
+mlp.0     twice  kurt 0.0088 out4 0.0064 out8 0.0001 zmax 3.7959 a4norm 0.1079 a4abs 0.1467 a8norm 0.0094 a8abs 0.0086
+mlp.2     rpbh   kurt 6.4626 out4 0.0172 out8 0.0052 zmax 5.5950 a4norm 0.3160 a4abs 0.2522 a8norm 0.1812 a8abs 0.0135
+mlp.2     noperm kurt 6.0617 out4 0.0178 out8 0.0055 zmax 5.5585 a4norm 0.3164 a4abs 0.2530 a8norm 0.1813 a8abs 0.0136
+mlp.2     mix    kurt 0.0141 out4 0.0064 out8 0.0001 zmax 3.9742 a4norm 0.1070 a4abs 0.1487 a8norm 0.0093 a8abs 0.0088
+mlp.2     twice  kurt 0.0562 out4 0.0068 out8 0.0001 zmax 4.0751 a4norm 0.1110 a4abs 0.1604 a8norm 0.0104 a8abs 0.0094
