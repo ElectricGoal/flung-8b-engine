@@ -287,6 +287,10 @@ Interleaved runs of the two binaries, 20 exam prompts (10 GSM8K, 10 HumanEval) x
 | autoregressive | 11.6 | 1 | 86 |
 | speculative, 7 drafts | 28.7 | 4.40 | 154 |
 
+Final binary (`logs/batch2.sh`): the same 20 prompts identical, AR 86.1 tok/s, speculative 153.5 tok/s. Number of drafts:
+4 drafts 135.9 tok/s (3.57 tokens per forward, 26.2 ms), 7 drafts 153.5 (4.40, 28.7 ms), 10 drafts 153.2 (4.70, 30.7 ms);
+7 stays the default.
+
 Decode tok/s is (tokens - 1) / decode time, prefill excluded. A speculative pass has 24 rows (8 verify + 16 canvas) that
 use about 12 of the 16 experts in each layer, so the expert weights are read about 12 times instead of once; with
 `ZAYA_PROFILE=1` the experts are 13.8 of the 29.5 ms, the int8 head 4.4 ms, the draft output layer 1.4 ms and the
@@ -313,6 +317,11 @@ settings I used the first 60 problems of each; the full 200 / 164 are left for t
 Greedy GSM8K over the first 113 problems: 69.0%, 43 replies capped. Every greedy GSM8K reply that ended before the cap is
 right (43 of 43 in the first 60, 70 of 70 in the first 113); almost every capped one is wrong (1 of 17). So the GSM8K
 score at 1536 tokens measures the length of the replies, not the arithmetic.
+
+With a larger budget (`logs/batch2.sh`): the capped greedy replies of the first 60 again, `--max-new 4096 --ctx 8192`.
+GSM8K: 11 of the 17 now right, 8 still reach 4096 tokens (mean 3259 tokens, 81 tok/s, 3.07 tokens per forward); first-60
+score 54 / 60 = 90.0%. HumanEval: 3 of the 6 finish, 2 of them pass; first-60 score 49 / 60 = 81.7%. For the full runs I
+would use greedy with max-new 4096 and ctx 8192 (VRAM stays under 7 GB; peak 6886 MB from the engine).
 
 Why so long: no repetition loops (I checked how much of the last 1500 characters repeats earlier text: at most 11%).
 With thinking off the model still deliberates in the reply ("We are given... Interpretation... But wait..."), and in 8
@@ -352,7 +361,7 @@ python tests/test_zaya_ref.py                                    # reference vs 
 
 ### Not done, or not checked
 
-- Full GSM8K 200 / HumanEval 164 on the final setting, and GSM8K with a larger token budget over all problems.
+- Full GSM8K 200 / HumanEval 164 on the final setting (greedy, max-new 4096); only the first 60 of each were run with it.
 - bf16 generation for the exam prompts (the reference has no KV cache; one layer at a time over 40 layers per token would
   take hours).
 - Long context beyond 12000 tokens; the attention kernel is simple and slow there.
