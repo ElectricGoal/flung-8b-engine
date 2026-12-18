@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GEMM tests with the second RPBH round; engines with it (a4t: all int4, twice everywhere; a4t2: all int4, twice on mlp.2;
-# mixt: mix with twice on mlp.2): convert, golden replay, speed; cheap check (first 50 GSM8K and HumanEval) of the mix and of
-# the better int4 engine; then the fake-quant sweeps.
+# mixt: mix with twice on mlp.2): convert, golden replay, speed; cheap check (first 50 GSM8K and HumanEval) of the better
+# all-int4 engine and the better mix (by agreement); then the fake-quant sweeps.
 cd "$(dirname "$0")/../.."
 ok=1
 for c in out/t/o_*.bin; do
@@ -21,7 +21,9 @@ done
 for i in 1 2 3; do for e in orbit_a4t orbit_a4t2 orbit_mixt orbit_mix svdq; do
   printf "%s " $e; ENG=out/flung8b_$e.eng tests/bench.sh out/gsm8k0_s64/ids.txt 64 1973 --stable-stop 0 --kv-fp8 --max-new 128
 done; done
-best=$(for n in a4t a4t2; do echo "$(awk '{print $4}' out/agree_$n.txt) $n"; done | sort -rn | head -1 | cut -d' ' -f2)
-echo "== cheap check: orbit_mix and orbit_$best"
-for n in mix $best; do bash eval/orbit/evals.sh orbit_$n out/flung8b_orbit_$n.eng 50; done
+echo "mean argmax agreement 0.9771 (job2b)" > out/agree_mix.txt
+pick() { for n in "$@"; do echo "$(awk '{print $4}' out/agree_$n.txt) $n"; done | sort -rn | head -1 | cut -d' ' -f2; }
+b4=$(pick a4t a4t2); bm=$(pick mixt mix)
+echo "== cheap check: orbit_$b4 and orbit_$bm"
+for n in $b4 $bm; do bash eval/orbit/evals.sh orbit_$n out/flung8b_orbit_$n.eng 50; done
 bash eval/orbit/job3.sh
