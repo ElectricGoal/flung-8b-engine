@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OrbitQuant GEMM case for tests/test_orbit.cu: make_orbit_case.py OUT N K [ABITS].
+"""OrbitQuant GEMM case for tests/test_orbit.cu: make_orbit_case.py OUT N K [ABITS [NORM]].
 Header (N, K, abits, hlog, step as f32, 16 int8 codebook entries), x fp16 [128, K], perm i32 [K], sign f32 [K], packed W, wc f32 [N, 2], expected C f32 [128, N]
 with the same int4 activations as the kernel (emulated here), so the check is the kernel's own error."""
 import math, os, struct, sys
@@ -9,7 +9,7 @@ import convert as cv
 import orbit as O
 
 
-def main(out, n, k, abits=4):
+def main(out, n, k, abits=4, norm=0):
     torch.manual_seed(k)
     x = (torch.randn(128, k) * torch.exp(torch.randn(k))).half()  # outlier channels
     x[3] = 0  # an all-zero row (padding)
@@ -17,10 +17,10 @@ def main(out, n, k, abits=4):
     perm, sign = O.rpbh(k)
     lut = cv.orbit_lut() if abits == 8 else None
     u, wc, _ = cv.orbit_quant(w, perm, sign, lut)
-    step = 0.0  # absmax tokens (the engine default)
+    step = O.uniform_step(abits) if norm else 0.0  # the paper's fixed grid, or absmax tokens
     xr = O.rotate(x.double(), perm, sign.double())
     if abits == 4:
-        sx = xr.abs().amax(1, keepdim=True) / 7.5
+        sx = xr.norm(dim=1, keepdim=True) / math.sqrt(k) * step if norm else xr.abs().amax(1, keepdim=True) / 7.5
         xq = (torch.floor(xr / sx.clamp(min=1e-300)).clamp(-8, 7) + 0.5) * sx
         wq = (u.double() - 7.5) * wc[:, :1].double()
     else:
@@ -37,4 +37,4 @@ def main(out, n, k, abits=4):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], *(int(a) for a in sys.argv[2:5]))
+    main(sys.argv[1], *(int(a) for a in sys.argv[2:6]))
