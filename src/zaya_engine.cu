@@ -1,0 +1,276 @@
+// ZAYA1.5-8B-Diffusion: the model as a sequence of kernel calls, and the decoding loops (plain autoregressive, and the
+// single-forward self-speculative pass of vLLM's single_forward: 1 + K causal verify rows and 16 mask rows per forward).
+// The routed experts are chosen on the device and read back once per layer (host sync). The expert input is rotated and
+// quantized once; each expert that has tokens runs its GEMMs over all rows, and each row keeps its own expert's output.
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <stdexcept>
+
+#include "zaya.h"
+
+namespace zaya {
+namespace {
+using Clock = std::chrono::steady_clock;
+double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+template <class T>
+T* dalloc(size_t n) {
+  T* p = nullptr;
+  CK(cudaMalloc(&p, n * sizeof(T)));
+  CK(cudaMemset(p, 0, n * sizeof(T)));
+  return p;
+}
+}  // namespace
+
+Engine::Engine(const std::string& path, int ctx) : w_(path, [](const std::string&) { return true; }) {
+  const Json& cfg = w_.config();
+  if (!cfg.has("model") || cfg["model"].str != "zaya") throw std::runtime_error("not a ZAYA engine file");
+  if (cfg["d_model"].i() != ZD || cfg["n_heads"].i() != NQ || cfg["n_kv_heads"].i() != NKV || cfg["head_dim"].i() != HDZ ||
+      cfg["n_experts"].i() != NE || cfg["rotary_dim"].i() != ROT || cfg["block_size"].i() != CANVAS)
+    throw std::runtime_error("unsupported ZAYA dims");
+  L_ = static_cast<int>(cfg["depth"].i());
+  V_ = static_cast<int>(cfg["vocab_size"].i());
+  eps_ = static_cast<float>(cfg["rms_eps"].num);
+  theta_ = static_cast<float>(cfg["rope_theta"].num);
+  for (const Json& e : cfg["eos"].arr) eos_.push_back(static_cast<int>(e.num));
+  eq_ = w_.as<int8_t>("embed.q");
+  es_ = w_.as<float>("embed.s");
+  in_scale_ = w_.as<float>("in_scale");
+  in_bias_ = w_.as<float>("in_bias");
+  final_norm_ = w_.as<float>("final_norm");
+  head_ = w_.linear("head");
+  dout_ = w_.linear("draft.out");
+  head_.acc16 = dout_.acc16 = getenv("ZAYA_HEAD_ACC32") == nullptr;  // fp16 accumulation per 64-k tile, as FLUNG's head
+  w1_ = w_.as<half>("draft.w1");
+  w2_ = w_.as<half>("draft.w2");
+  for (int l = 0; l < L_; l++) {
+    const std::string p = "layers." + std::to_string(l) + ".";
+    LayerW w;
+    auto f = [&](const char* n) { return w_.as<float>(p + n); };
+    w.ln1 = f("ln1"), w.ln2 = f("ln2"), w.dw = f("conv.dw"), w.dw_b = f("conv.dw_b"), w.g = f("conv.g"), w.g_b = f("conv.g_b");
+    w.temp = f("temp"), w.res1 = f("res1"), w.res2 = f("res2");
+    w.down_t = f("router.down_t"), w.down_b = f("router.down_b"), w.eda = f("router.eda"), w.rnorm = f("router.norm");
+    w.fc1_t = f("router.fc1_t"), w.fc1_b = f("router.fc1_b"), w.fc2_t = f("router.fc2_t"), w.fc2_b = f("router.fc2_b");
+    w.out_t = f("router.out_t"), w.rbias = f("router.bias");
+    w.qkv = w_.linear(p + "qkv");
+    w.o = w_.linear(p + "o");
+    for (int e = 0; e < NE; e++) {
+      w.gate_up[e] = w_.linear(p + "e" + std::to_string(e) + ".gate_up");
+      w.down[e] = w_.linear(p + "e" + std::to_string(e) + ".down");
+    }
+    if (!w.qkv.orbit || !w.o.orbit || !w.gate_up[0].orbit || !w.down[0].orbit) throw std::runtime_error("ZAYA linears must be Orbit");
+    lw_.push_back(w);
+  }
+  cap_ = (ctx + 2 * CANVAS + 63) / 64 * 64;
+  CK(cudaStreamCreateWithFlags(&st_, cudaStreamNonBlocking));
+  meta_ = dalloc<RowMeta>(1);
+  map_ = dalloc<int>(2 * MAXM);
+  h_ = dalloc<float>(MAXM * ZD);
+  C_ = dalloc<float>(MAXM * ZD);
+  state_ = dalloc<float>(static_cast<size_t>(L_) * 2 * QKV);
+  xq_ = dalloc<float>(static_cast<size_t>(L_) * MAXM * QKV);
+  rs_ = dalloc<float>(MAXM * RH);
+  prob_ = dalloc<float>(MAXM);
+  logits_ = dalloc<float>(static_cast<size_t>(MAXM) * V_);
+  dlogits_ = dalloc<float>(static_cast<size_t>(MAXM) * V_);
+  Ce_ = dalloc<float>(static_cast<size_t>(NE) * MAXM * ZD);
+  Ue_ = dalloc<half>(static_cast<size_t>(NE) * MAXM * FFZ);
+  x_ = dalloc<half>(MAXM * ZD);
+  X_ = dalloc<half>(MAXM * ZD);
+  U_ = dalloc<half>(MAXM * FFZ);
+  Q_ = dalloc<half>(MAXM * NQ * HDZ);
+  O_ = dalloc<half>(MAXM * NQ * HDZ);
+  Kc_ = dalloc<half>(static_cast<size_t>(L_) * NKV * cap_ * HDZ);
+  Vc_ = dalloc<half>(static_cast<size_t>(L_) * NKV * cap_ * HDZ);
+  expert_ = dalloc<int>(MAXM);
+  amax_ = dalloc<int>(MAXM);
+  keys_ = dalloc<unsigned long long>(16);
+  ob_.a = dalloc<uint32_t>(ZD * 128 / 4);  // int8 activations at K = 2048 (int4 needs half)
+  ob_.x = dalloc<float2>(MAXM);
+  CK(cudaMallocHost(&hmeta_, sizeof(RowMeta) + 2 * MAXM * sizeof(int)));
+  CK(cudaMallocHost(&hexp_, MAXM * sizeof(int) + 16 * sizeof(unsigned long long)));
+}
+
+Engine::~Engine() {
+  for (void* p : std::initializer_list<void*>{meta_, map_, h_, C_, state_, xq_, rs_, prob_, logits_, dlogits_, x_, X_, U_, Q_, O_,
+                                              Kc_, Vc_, expert_, amax_, keys_, ob_.a, ob_.x, Ce_, Ue_})
+    cudaFree(p);
+  cudaFreeHost(hmeta_);
+  cudaFreeHost(hexp_);
+  cudaStreamDestroy(st_);
+}
+
+double Engine::vram_used_mb() const {
+  size_t fr = 0, tot = 0;
+  CK(cudaMemGetInfo(&fr, &tot));
+  return (tot - fr) / 1e6;
+}
+
+// One forward over m.n rows. Final norm + tied head on head_rows (-> logits_ rows 0..), + draft output layer on
+// canvas_rows (-> dlogits_ rows 0..).
+void Engine::forward(const RowMeta& m, int nhead, const int* head_rows, int ncanvas, const int* canvas_rows) {
+  const int M = m.n;
+  if (M < 1 || M > MAXM || nhead + ncanvas > 2 * MAXM) throw std::runtime_error("bad row count");
+  memcpy(hmeta_, &m, sizeof(RowMeta));
+  int* maps = reinterpret_cast<int*>(hmeta_ + 1);
+  std::copy(head_rows, head_rows + nhead, maps);
+  std::copy(canvas_rows, canvas_rows + ncanvas, maps + MAXM);
+  CK(cudaMemcpyAsync(meta_, hmeta_, sizeof(RowMeta), cudaMemcpyHostToDevice, st_));
+  CK(cudaMemcpyAsync(map_, maps, 2 * MAXM * sizeof(int), cudaMemcpyHostToDevice, st_));
+  embed_rows(meta_, M, eq_, es_, in_bias_, in_scale_, h_, st_);
+  const size_t kvl = static_cast<size_t>(NKV) * cap_ * HDZ;
+  for (int l = 0; l < L_; l++) {
+    const LayerW& w = lw_[l];
+    rmsnorm_rows(h_, nullptr, M, w.ln1, eps_, x_, st_);
+    orbit_linear(x_, w.qkv, ob_, C_, 1, st_);
+    cca(C_, state_ + static_cast<size_t>(l) * 2 * QKV, meta_, M, w, theta_, Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_,
+        xq_ + static_cast<size_t>(l) * MAXM * QKV, st_);
+    attention_zaya(Q_, Kc_ + l * kvl, Vc_ + l * kvl, cap_, meta_, M, O_, st_);
+    orbit_linear(O_, w.o, ob_, C_, 1, st_);
+    residual_scale(h_, C_, w.res1, M, st_);
+    rmsnorm_rows(h_, nullptr, M, w.ln2, eps_, x_, st_);
+    router(x_, M, w, l > 0, rs_, expert_, prob_, eps_, st_);
+    CK(cudaMemcpyAsync(hexp_, expert_, M * sizeof(int), cudaMemcpyDeviceToHost, st_));
+    orbit_prep(x_, w.gate_up[0], ob_, st_);  // every expert of a layer shares the rotation of its input
+    CK(cudaStreamSynchronize(st_));
+    bool used[NE] = {};
+    for (int r = 0; r < M; r++)
+      if (hexp_[r] >= 0) used[hexp_[r]] = true;
+    for (int e = 0; e < NE; e++)
+      if (used[e]) orbit_gemm(w.gate_up[e], ob_, Ue_ + static_cast<size_t>(e) * MAXM * FFZ, 1, true, st_);
+    select_rows(Ue_, expert_, M, U_, st_);
+    orbit_prep(U_, w.down[0], ob_, st_);
+    for (int e = 0; e < NE; e++)
+      if (used[e]) orbit_gemm(w.down[e], ob_, Ce_ + static_cast<size_t>(e) * MAXM * ZD, 1, false, st_);
+    moe_residual(h_, Ce_, expert_, prob_, w.res2, M, st_);
+  }
+  if (nhead) {
+    rmsnorm_rows(h_, map_, nhead, final_norm_, eps_, x_, st_);
+    gemm(x_, head_, logits_, 1, st_);
+  }
+  if (ncanvas) {
+    rmsnorm_rows(h_, map_ + MAXM, ncanvas, final_norm_, eps_, X_, st_);
+    gemm(X_, dout_, dlogits_, 1, st_);
+  }
+}
+
+namespace {
+// rows [n0, n0 + n) of a causal run at positions pos0.. continuing the committed sequence (state = its last two tokens)
+void causal_rows(RowMeta& m, const int* ids, int n, int pos0) {
+  for (int i = 0; i < n; i++) {
+    const int r = m.n + i;
+    m.ids[r] = ids[i], m.pos[r] = pos0 + i, m.slot[r] = pos0 + i, m.lim[r] = pos0 + i + 1, m.lo[r] = m.hi[r] = 0;
+    m.prev1[r] = i >= 1 ? r - 1 : -1;
+    m.prev2[r] = i >= 2 ? r - 2 : (i == 1 ? -1 : -2);
+  }
+  m.n += n;
+}
+// 16 mask rows after anchor row `anchor` (position A): positions A+1.., cache slots slot0.., they see keys 0..A and each other
+void canvas_rows(RowMeta& m, int anchor, int mask_id, int slot0) {
+  const int A = m.pos[anchor];
+  for (int j = 0; j < CANVAS; j++) {
+    const int r = m.n + j;
+    m.ids[r] = mask_id, m.pos[r] = A + 1 + j, m.slot[r] = slot0 + j, m.lim[r] = A + 1, m.lo[r] = slot0, m.hi[r] = slot0 + CANVAS;
+    m.prev1[r] = j == 0 ? anchor : r - 1;
+    m.prev2[r] = j == 0 ? m.prev1[anchor] : (j == 1 ? anchor : r - 2);
+  }
+  m.n += CANVAS;
+}
+}  // namespace
+
+std::vector<float> Engine::score(const std::vector<int>& ids, int) {
+  const int n = static_cast<int>(ids.size());
+  if (n > MAXM) throw std::runtime_error("score: at most 128 tokens");
+  CK(cudaMemsetAsync(state_, 0, sizeof(float) * L_ * 2 * QKV, st_));
+  RowMeta m{};
+  causal_rows(m, ids.data(), n, 0);
+  std::vector<int> hr(n);
+  for (int i = 0; i < n; i++) hr[i] = i;
+  forward(m, n, hr.data(), 0, nullptr);
+  std::vector<float> out(static_cast<size_t>(n) * V_);
+  CK(cudaMemcpyAsync(out.data(), logits_, out.size() * sizeof(float), cudaMemcpyDeviceToHost, st_));
+  CK(cudaStreamSynchronize(st_));
+  return out;
+}
+
+Result Engine::generate(const std::vector<int>& prompt, const Cfg& cfg) {
+  if (cfg.temperature > 0.f) throw std::runtime_error("only greedy decoding is implemented");
+  const int len = static_cast<int>(prompt.size()), K = cfg.spec ? cfg.drafts : 0;
+  if (len < 1 || K < 0 || K > CANVAS - 1 || len + cfg.max_new + K + 2 * CANVAS > cap_)
+    throw std::runtime_error("prompt empty or too long for the context, or bad draft count");
+  const int mask_id = static_cast<int>(w_.config()["mask_token_id"].i());
+  auto is_eos = [&](int t) { return std::find(eos_.begin(), eos_.end(), t) != eos_.end(); };
+  Result res;
+  CK(cudaMemsetAsync(state_, 0, sizeof(float) * L_ * 2 * QKV, st_));
+  auto t0 = Clock::now();
+  // prefill in chunks; the last one also carries the canvas when speculating
+  const int chunk = MAXM - CANVAS;
+  RowMeta m{};
+  int last = 0;
+  for (int s = 0; s < len; s += chunk) {
+    const int n = std::min(chunk, len - s);
+    const bool fin = s + n == len;
+    m = RowMeta{};
+    causal_rows(m, prompt.data() + s, n, s);
+    if (fin && K) canvas_rows(m, n - 1, mask_id, len);
+    last = n - 1;
+    std::vector<int> cr(CANVAS);
+    for (int j = 0; j < CANVAS; j++) cr[j] = n + j;
+    forward(m, fin ? 1 : 0, &last, fin && K ? CANVAS : 0, cr.data());
+    commit_state(state_, xq_, L_, n >= 2 ? n - 2 : -1, n - 1, st_);
+  }
+  argmax_rows(logits_, V_, 1, amax_, st_);
+  CK(cudaMemcpyAsync(hexp_, amax_, sizeof(int), cudaMemcpyDeviceToHost, st_));
+  CK(cudaStreamSynchronize(st_));
+  res.prefill_ms = ms_since(t0);
+  t0 = Clock::now();
+  int t = hexp_[0], A = len, a = 0;
+  res.ids.push_back(t);
+  std::vector<int> d(K);
+  unsigned long long* hkeys = reinterpret_cast<unsigned long long*>(hexp_ + MAXM);
+  auto draft = [&](int acc) {  // K drafts from canvas rows acc+1+i (clamped), Markov chain from t
+    CK(cudaMemsetAsync(keys_, 0, K * sizeof(unsigned long long), st_));
+    for (int i = 0; i < K; i++) draft_step(dlogits_ + static_cast<size_t>(std::min(acc + 1 + i, CANVAS - 1)) * V_, V_, w1_, w2_, t, keys_, i, st_);
+    CK(cudaMemcpyAsync(hkeys, keys_, K * sizeof(unsigned long long), cudaMemcpyDeviceToHost, st_));
+    CK(cudaStreamSynchronize(st_));
+    for (int i = 0; i < K; i++) d[i] = static_cast<int>(0xffffffffu - static_cast<uint32_t>(hkeys[i]));
+  };
+  if (K) draft(0);
+  while (!is_eos(t) && static_cast<int>(res.ids.size()) < cfg.max_new) {
+    m = RowMeta{};
+    std::vector<int> v(1 + K);
+    v[0] = t;
+    std::copy(d.begin(), d.end(), v.begin() + 1);
+    causal_rows(m, v.data(), 1 + K, A);
+    std::vector<int> hr(1 + K), cr(CANVAS);
+    for (int i = 0; i <= K; i++) hr[i] = i;
+    if (K) {
+      canvas_rows(m, 0, mask_id, A + K + 1);
+      for (int j = 0; j < CANVAS; j++) cr[j] = K + 1 + j;
+    }
+    forward(m, 1 + K, hr.data(), K ? CANVAS : 0, cr.data());
+    res.forwards++;
+    argmax_rows(logits_, V_, 1 + K, amax_, st_);
+    CK(cudaMemcpyAsync(hexp_, amax_, (1 + K) * sizeof(int), cudaMemcpyDeviceToHost, st_));
+    CK(cudaStreamSynchronize(st_));
+    for (a = 0; a < K && hexp_[a] == d[a]; a++) {
+    }
+    commit_state(state_, xq_, L_, a >= 1 ? a - 1 : -1, a, st_);
+    bool stop = false;
+    for (int i = 0; i < a && !stop; i++) {
+      res.ids.push_back(d[i]);
+      stop = is_eos(d[i]) || static_cast<int>(res.ids.size()) >= cfg.max_new;
+    }
+    res.accepted += a;
+    if (stop) break;
+    t = hexp_[a];
+    res.ids.push_back(t);
+    A += a + 1;
+    if (K && !is_eos(t)) draft(a);
+  }
+  CK(cudaStreamSynchronize(st_));
+  res.decode_ms = ms_since(t0);
+  return res;
+}
+
+}  // namespace zaya
