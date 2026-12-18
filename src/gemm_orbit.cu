@@ -129,13 +129,20 @@ __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __re
   }
 }
 
+// prmt in its default mode: bit 3 of a selector nibble replicates the sign of the selected byte (__byte_perm drops that bit)
+__device__ __forceinline__ uint32_t prmt(uint32_t a, uint32_t b, uint32_t s) {
+  uint32_t d;
+  asm("prmt.b32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(s));
+  return d;
+}
+
 // 8 codes of 4 bits -> 8 int8 codebook entries (lo: codes 0..3, hi: 4..7). t0 t1: entries 0..7, t2 t3: entries 8..15.
 __device__ __forceinline__ void lut8(uint32_t x, uint32_t t0, uint32_t t1, uint32_t t2, uint32_t t3, uint32_t& lo, uint32_t& hi) {
   const uint32_t sel = x & 0x77777777u;
   const uint32_t m = ((x >> 3) & 0x11111111u) * 9u;  // selector 9 where bit 3 is set: byte 1 (0x80) sign-replicated = 0xff
-  const uint32_t m0 = __byte_perm(0x8000u, 0u, m), m1 = __byte_perm(0x8000u, 0u, m >> 16);
-  lo = (__byte_perm(t0, t1, sel) & ~m0) | (__byte_perm(t2, t3, sel) & m0);
-  hi = (__byte_perm(t0, t1, sel >> 16) & ~m1) | (__byte_perm(t2, t3, sel >> 16) & m1);
+  const uint32_t m0 = prmt(0x8000u, 0u, m), m1 = prmt(0x8000u, 0u, m >> 16);
+  lo = (prmt(t0, t1, sel) & ~m0) | (prmt(t2, t3, sel) & m0);
+  hi = (prmt(t0, t1, sel >> 16) & ~m1) | (prmt(t2, t3, sel >> 16) & m1);
 }
 
 __device__ __forceinline__ void imma8_acc(int (&c)[4], const uint4& a, uint32_t b0, uint32_t b1) {
