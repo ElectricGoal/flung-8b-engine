@@ -77,6 +77,16 @@ int main(int argc, char** argv) {
   float ms;
   cudaEventElapsedTime(&ms, e0, e1);
   CK(cudaMemcpy(got.data(), dc, nc * splits * 4, cudaMemcpyDeviceToHost));
+  float ms_prep = 0;  // the same call with N = 32 (one column block): about the cost of the rotation / quantization kernel alone
+  if (!glu) {
+    QLinear l32 = L;
+    l32.N = 32;
+    cudaEventRecord(e0);
+    for (int i = 0; i < 200; i++) orbit_linear(x, l32, b, dc, 1, 0);
+    cudaEventRecord(e1);
+    CK(cudaEventSynchronize(e1));
+    cudaEventElapsedTime(&ms_prep, e0, e1);
+  }
   double err = 0, ref = 0;
   if (glu) {  // columns paired per 32 as the converter does: block j = gate 16 j.. | up 16 j..; c is in that order too
     const half* u = reinterpret_cast<const half*>(got.data());
@@ -92,6 +102,6 @@ int main(int argc, char** argv) {
     err += (v - c[i]) * static_cast<double>(v - c[i]), ref += c[i] * static_cast<double>(c[i]);
   }
   const double rel = std::sqrt(err / ref);
-  printf("orbit a%d N=%d K=%d rounds=%d splits=%d rel=%.2e  %.3f ms\n", L.abits, n, k, rounds, sp, rel, ms / 200);
+  printf("orbit a%d N=%d K=%d rounds=%d splits=%d rel=%.2e  %.3f ms (N=32: %.3f ms)\n", L.abits, n, k, rounds, sp, rel, ms / 200, ms_prep / 200);
   return rel < 2e-3 ? 0 : 1;
 }
