@@ -585,6 +585,7 @@ The engine itself against bf16 on 590 answer positions of 32 other texts: 90.2%.
 | GSM8K, first 200, greedy | **86.5%** (173) | 31 (7 right) | 166 of 169 | 1547 / 949 tokens | 86.8 | 3.18 |
 | HumanEval, 164, greedy | **75.6%** (124) | 17 (1 right) | 123 of 147 | 808 / 247 tokens | 99.2 | 3.72 |
 | HumanEval, 164, temperature 0.6 / top-p 0.95, seed 1973 | **77.4%** (127) | 19 | | 1054 tokens | 91.7 | 3.61 |
+| GSM8K, first 104 only (stopped for time), temperature 0.6 / top-p 0.95, seed 1973 | 86.5% (90); greedy on the same 104: 89.4% (93) | 15 (3 right) | 87 of 89 | 1530 tokens | 83.9 | 3.18 |
 
 - **The scores depend on the reply budget.** With thinking off the model still deliberates in its reply, and 31 of 200 GSM8K replies
   reach 4096 tokens, most without an answer. Of the GSM8K replies that finish, 98% are right.
