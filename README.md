@@ -195,7 +195,7 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 | `ref/` | Python bf16 reference, quantization study, the GPTQ v2 / SVDQ quantizer (`svdq.py`, `svdq_run.py`) and recipe generators |
 | `golden/` | Manifests of the recorded bf16 reference runs, and quantization data (the tensor dumps are not in git, see [Where the files are](#where-the-files-are)) |
 | `recipes/` | Mixed-precision recipes |
-| `docs/` | Source of the project site (GitHub Pages) |
+| Project site | Moved to the [electricgoal.github.io](https://github.com/ElectricGoal/electricgoal.github.io) repo, folder `public/flung-8b-engine/` |
 | `sync.sh` | Remote build helper (see above) |
 
 ## Engine structure
