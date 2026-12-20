@@ -12,7 +12,7 @@ files are in git. `awq.safetensors`, `calib_stats.safetensors` and `e2e.jsonl` a
 | file | content |
 |---|---|
 | `gptq/L{ii}.safetensors` | per block ii = 00..33, per trunk linear `{name}` ∈ `attn.qkv.weight` [10752,3584], `attn.proj.weight` [3584,3584], `mlp.0.weight` [19200,3584], `mlp.2.weight` [3584,9600]: `{name}.q` uint8 [out,in] one 4-bit code (0..15) per byte (not packed), `{name}.scale` fp16 [out, in/128], `{name}.zero` uint8 [out, in/128] |
-| `gptq_v2/L{ii}.safetensors` | same format as `gptq/`, refitted on 256 mixed prompts (see [RESULTS.md](https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions)) |
+| `gptq_v2/L{ii}.safetensors` | same format as `gptq/`, refitted on 256 mixed prompts (see [RESULTS.md](https://github.com/ElectricGoal/flung-8b-engine/blob/main/RESULTS.md#weight-versions)) |
 | `svdq/L{ii}.safetensors` | W4A4 + rank-128 branch, per linear `{name}` (without `.weight`): `{name}.q` uint8 [out,in], `.scale` fp16 and `.zero` uint8 [out, in/64], `.smooth` fp32 [in], `.down` fp16 [128, in], `.up` fp16 [out, 128]. `y = R z + up (down x)`, `R = (q − zero) · scale`, `z` = int4 of `x / smooth` |
 | `refit/calib_mixed_prompts.jsonl` | the 256 calibration prompts of `gptq_v2/` and `svdq/` (`held_out` = used only to measure the error) |
 | `refit/layer_error_<version>.jsonl` | per linear: output error on the held-out prompts (`held_err`), and the same for `gptq/` (`w4a8_held_err`) |

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>flung_infer_engine: an 18 GB model on an 8 GB laptop GPU</title>
+<title>flung-8b-engine: an 18 GB model on an 8 GB laptop GPU</title>
 <meta name="description" content="A visual walkthrough of how I built a minimal C++/CUDA inference engine for the FLUNG 8B flow language model, and how I checked it.">
 <link rel="stylesheet" href="style.css?v=202612182200">
 <script>(function(){var m=/[?&]look=(paper|xp)(&|$)/.exec(location.search),l=m&&m[1];try{if(l)localStorage.setItem('look',l);else l=localStorage.getItem('look')}catch(e){}if(l==='paper')document.documentElement.setAttribute('data-look','paper')})();</script>
@@ -13,7 +13,7 @@
 <button type="button" id="look" class="look" aria-pressed="false"><span class="to-paper">Paper view</span><span class="to-xp">XP view</span></button>
 
 <div class="top"><div class="wrap">
-<b>flung_infer_engine</b>
+<b>flung-8b-engine</b>
 <a href="#writes">How it writes</a><a href="#fit">Making it fit</a><a href="#right">Checking it</a><a href="#fast">Making it fast</a><a href="#process">How I worked</a><a href="#results">Results</a><a href="#arch">Code map</a><a href="#run">Run it</a><a href="#limits">Limits</a><a href="#glossary">Glossary</a>
 </div></div>
 
@@ -23,7 +23,7 @@
 <header class="hero">
 <span class="eyebrow">An inference engine, built from scratch</span>
 <h1>An 18&nbsp;GB model, squeezed onto an <em>8&nbsp;GB</em> laptop GPU.</h1>
-<p class="pills"><a class="pill" href="https://github.com/ElectricGoal/flung_infer_engine">Code</a><a class="pill g" href="https://huggingface.co/ElectricGoal/flung-8b-engine">Model weights</a><a class="pill g" href="https://github.com/ElectricGoal/flung_infer_engine#readme">README</a><a class="pill g" href="#results">Results</a></p>
+<p class="pills"><a class="pill" href="https://github.com/ElectricGoal/flung-8b-engine">Code</a><a class="pill g" href="https://huggingface.co/ElectricGoal/flung-8b-engine">Model weights</a><a class="pill g" href="https://github.com/ElectricGoal/flung-8b-engine#readme">README</a><a class="pill g" href="#results">Results</a></p>
 <p class="lede">FLUNG 8B is a language model that doesn't write one word at a time. I wrote an <b>inference engine</b> for it: the program that loads a trained model and makes it answer. It's small, written in C++/CUDA, and runs on a laptop with an NVIDIA RTX&nbsp;4060 (8&nbsp;GB of GPU memory) and 16&nbsp;GB of RAM. This page explains, with pictures, how it works and how I made sure it's right.</p>
 
 <div class="squeeze" role="img" aria-label="Bar chart: bf16 model 18 GB, NVIDIA RTX 4060 8 GB VRAM, my engine file 4.46 GB">
@@ -279,7 +279,7 @@
 <tr><td>Engine file</td><td>4.61 GB</td><td>5.28 GB</td><td>4.46 GB</td></tr>
 </table></div>
 <p><b>Does it work?</b> Over the four exams it scores the same as GPTQ v1 (<a href="#versions">section 6</a>), each pass takes about a third less time, and it needs the least memory. The price: step by step it picks the same word as the original a little less often (<a href="#names">section 3</a>).</p>
-<p class="cap">For the curious: a layer computes <code>(W Πᵀ)(Π x)</code>, with <code>Π</code> a random permutation, random signs and a Hadamard transform per block of 512 (128 for the 9600-wide input of mlp2). The method is <a href="https://arxiv.org/abs/2607.02461">OrbitQuant</a>, changed in three ways for this engine: a uniform int4 grid (step 0.3352 × rms) instead of its codebook, because integer tensor cores need uniform codes; the second rotation on the input of mlp2, without which agreement with the original drops to 85–90%; and the product runs on the integer codes, where the paper only simulates the rounding. Code: <code>tools/orbit.py</code> and <code>src/gemm_orbit.cu</code>; notes: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/ORBITQUANT.md">ORBITQUANT.md</a>.</p>
+<p class="cap">For the curious: a layer computes <code>(W Πᵀ)(Π x)</code>, with <code>Π</code> a random permutation, random signs and a Hadamard transform per block of 512 (128 for the 9600-wide input of mlp2). The method is <a href="https://arxiv.org/abs/2607.02461">OrbitQuant</a>, changed in three ways for this engine: a uniform int4 grid (step 0.3352 × rms) instead of its codebook, because integer tensor cores need uniform codes; the second rotation on the input of mlp2, without which agreement with the original drops to 85–90%; and the product runs on the integer codes, where the paper only simulates the rounding. Code: <code>tools/orbit.py</code> and <code>src/gemm_orbit.cu</code>; notes: <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/ORBITQUANT.md">ORBITQUANT.md</a>.</p>
 </div>
 
 <div class="card">
@@ -288,7 +288,7 @@
 <div class="chart" id="vram"></div>
 <p class="cap">Measured with the default Orbit weights, for the whole card with almost nothing else running. Out of the box the engine uses the first row, 16-bit at 4096 tokens. For longer texts, or if other programs need the GPU, use the 8-bit cache (<code>--kv-fp8</code>). Largest context under the 7.3 GB limit (estimated between measurements): ~5.1k with the 16-bit cache, ~10.2k with the 8-bit one. With GPTQ ~4.7k and ~9.6k fit, with SVDQ ~3.4k and ~6.9k.</p>
 <p><b>Fitting is not the same as remembering.</b> I hid a passphrase in long text and asked for it back, 20 times per position. The model finds it when it is up to ~3k tokens before the question. At ~3.5k tokens back it finds 13 of 20, at ~3.9k back 8, and from ~4.4k back none. A fact near the end is always found, also in an 8k text. The original model does about the same where I tested it (9 of 20 at ~3.5k back), so this looks like the model's own limit, not a loss from my compression.</p>
-<p class="cap">Tested on texts of 2k to 8k tokens. The GPTQ v1 and SVDQ weights lose a fact earlier: they are reliable up to ~2.5k tokens back and find only 1 or 2 of 20 at ~3.5k. With unrelated text in front, the math test (GSM8K, 100 problems) went from 85 to 86 at ~4k tokens and to 82 at ~8k with Orbit, from 88 to 88 and 83 with GPTQ v1, and from 88 to 86 and 79 with SVDQ. <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#recall-in-long-prompts">Full table</a>.</p>
+<p class="cap">Tested on texts of 2k to 8k tokens. The GPTQ v1 and SVDQ weights lose a fact earlier: they are reliable up to ~2.5k tokens back and find only 1 or 2 of 20 at ~3.5k. With unrelated text in front, the math test (GSM8K, 100 problems) went from 85 to 86 at ~4k tokens and to 82 at ~8k with Orbit, from 88 to 88 and 83 with GPTQ v1, and from 88 to 86 and 79 with SVDQ. <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/RESULTS.md#recall-in-long-prompts">Full table</a>.</p>
 </div>
 </section>
 
@@ -395,7 +395,7 @@
 <li><b>Nothing extra to read (Orbit).</b> Each weight row and each token has a single scale. So a multiply reads only the 4-bit weights: no scale for every small group, and no side path.</li>
 <li><b>Small results (Orbit, SVDQ).</b> The largest multiply, mlp0, writes only 2.5 MB per layer. That fits in the GPU's fast on-chip memory, next to the weights.</li>
 </ul>
-<p class="cap">Storing data in tensor-core order and merging the correction into other steps are ideas from <a href="https://github.com/nunchaku-ai/nunchaku">Nunchaku</a>; the code is written for this model. The full list, and what didn't help: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#how-the-engine-is-made-fast">RESULTS.md</a>.</p>
+<p class="cap">Storing data in tensor-core order and merging the correction into other steps are ideas from <a href="https://github.com/nunchaku-ai/nunchaku">Nunchaku</a>; the code is written for this model. The full list, and what didn't help: <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/RESULTS.md#how-the-engine-is-made-fast">RESULTS.md</a>.</p>
 </div>
 
 <div class="card">
@@ -557,7 +557,7 @@
 <li><b>What is Orbit?</b> It also rounds the activations to 4 bits, but first mixes the numbers in a fixed pattern so that one ruler fits them all (<a href="#how-orbit">how it works</a>). It needs no sample prompts, no scale per group and no correction, which makes it the quickest and the smallest. Over all four exams it scores exactly as v1 does. It takes about 3 more passes per block than v1 before the words settle, and it was measured on the RTX 4060 only.</li>
 <li><b>Ranges in brackets</b> show how much could be luck. If a range includes 0, there is no proof of a real difference.</li>
 </ul>
-<p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 3 of those seeds on the RTX 4060, 5 on an NVIDIA L4. The v2 exams ran on the L4 only, the Orbit exams on the RTX 4060 only. Full numbers: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#weight-versions">RESULTS.md</a>. How to use the other versions: <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
+<p class="cap">Exam scores: 64 steps, 8 seeds, 6,112 answers per set; 164 HumanEval questions, 200 of each other exam. Speeds in tok/s: 3 of those seeds on the RTX 4060, 5 on an NVIDIA L4. The v2 exams ran on the L4 only, the Orbit exams on the RTX 4060 only. Full numbers: <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/RESULTS.md#weight-versions">RESULTS.md</a>. How to use the other versions: <a href="https://github.com/ElectricGoal/flung-8b-engine#weight-versions">README</a>. The 256 prompts: <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/golden/quant/refit/calib_mixed_prompts.jsonl">calib_mixed_prompts.jsonl</a>.</p>
 </div>
 
 <div class="card" id="gguf">
@@ -580,7 +580,7 @@
 <li><b>It is not exactly the same model.</b> Those files carry a small edit that removes the model's refusals, so the scores compare their edit plus their rounding with my rounding of the original. Read them as a check that the speed was not paid for with wrong answers.</li>
 <li><b>Their best case.</b> I put every layer on the GPU. Left to choose, their program keeps 1 layer (IQ4_XS) or 4 layers (Q4_K_M) on the processor on this 8 GB card, which is slower.</li>
 </ul>
-<p class="cap">164 HumanEval and 200 GSM8K questions, seeds 1973 to 1975, 64 steps, RTX 4060 laptop, llama.cpp at commit 0a06981 with the patch from that repository. Time for one answer runs from sending the prompt to the last token. Passes per block and time per pass are from the first 30 GSM8K questions. I did not test their larger files (they do not fit in 8 GB) or their NVFP4 file, and I did not look inside llama.cpp to see where its time goes. Full numbers and limits: <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md#compared-with-gguf-files-in-llamacpp">RESULTS.md</a>.</p>
+<p class="cap">164 HumanEval and 200 GSM8K questions, seeds 1973 to 1975, 64 steps, RTX 4060 laptop, llama.cpp at commit 0a06981 with the patch from that repository. Time for one answer runs from sending the prompt to the last token. Passes per block and time per pass are from the first 30 GSM8K questions. I did not test their larger files (they do not fit in 8 GB) or their NVFP4 file, and I did not look inside llama.cpp to see where its time goes. Full numbers and limits: <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/RESULTS.md#compared-with-gguf-files-in-llamacpp">RESULTS.md</a>.</p>
 </div>
 
 <details>
@@ -657,7 +657,7 @@ python tools/flung "What is the capital of France?"
 # options
 python tools/flung "..." --steps 32                      # at most 32 steps: faster
 python tools/flung "..." --kv-fp8                        # 1 GB less GPU memory, or longer texts (~10.2k tokens)</code></pre>
-<p>Want to convert the original model yourself, or use GPTQ v1, GPTQ v2 or SVDQ? The <a href="https://github.com/ElectricGoal/flung_infer_engine#weight-versions">README</a> shows how, and lists <a href="https://github.com/ElectricGoal/flung_infer_engine#where-the-files-are">where every file is</a>.</p>
+<p>Want to convert the original model yourself, or use GPTQ v1, GPTQ v2 or SVDQ? The <a href="https://github.com/ElectricGoal/flung-8b-engine#weight-versions">README</a> shows how, and lists <a href="https://github.com/ElectricGoal/flung-8b-engine#where-the-files-are">where every file is</a>.</p>
 <p class="cap">Tests: GEMM unit test, kernel parity vs an fp32 CPU reference (<code>tests/parity_layers.py</code>), and golden replay (<code>tests/replay_golden.sh natalia_s64</code>).</p>
 </section>
 
@@ -716,6 +716,6 @@ python tools/flung "..." --kv-fp8                        # 1 GB less GPU memory,
 </section>
 
 </main>
-<footer><div class="wrap">Source: <a href="https://github.com/ElectricGoal/flung_infer_engine">ElectricGoal/flung_infer_engine</a>. Every number here comes from <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/RESULTS.md">RESULTS.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/eval/README.md">eval/README.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/PLAN.md">PLAN.md</a>, <a href="https://github.com/ElectricGoal/flung_infer_engine/blob/main/SAMPLER_NOTES.md">SAMPLER_NOTES.md</a> and the <a href="https://github.com/ElectricGoal/flung_infer_engine/tree/main/golden">golden READMEs</a> in the repo, except the clearly labeled illustrative examples.</div><p class="credit">Background: Bliss by Charles O'Rear, Windows XP wallpaper (C:\Windows\Web\Wallpaper\Bliss.bmp), used under fair use. Source: <a href="https://en.wikipedia.org/wiki/Special:Redirect/page/79608179">https://en.wikipedia.org/wiki/Special:Redirect/page/79608179</a></p></footer>
+<footer><div class="wrap">Source: <a href="https://github.com/ElectricGoal/flung-8b-engine">ElectricGoal/flung-8b-engine</a>. Every number here comes from <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/RESULTS.md">RESULTS.md</a>, <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/eval/README.md">eval/README.md</a>, <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/PLAN.md">PLAN.md</a>, <a href="https://github.com/ElectricGoal/flung-8b-engine/blob/main/SAMPLER_NOTES.md">SAMPLER_NOTES.md</a> and the <a href="https://github.com/ElectricGoal/flung-8b-engine/tree/main/golden">golden READMEs</a> in the repo, except the clearly labeled illustrative examples.</div><p class="credit">Background: Bliss by Charles O'Rear, Windows XP wallpaper (C:\Windows\Web\Wallpaper\Bliss.bmp), used under fair use. Source: <a href="https://en.wikipedia.org/wiki/Special:Redirect/page/79608179">https://en.wikipedia.org/wiki/Special:Redirect/page/79608179</a></p></footer>
 </body>
 </html>

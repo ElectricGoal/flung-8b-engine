@@ -1,4 +1,4 @@
-# flung_infer_engine — plan (draft, 2026-12-08)
+# flung-8b-engine — plan (draft, 2026-12-08)
 
 Target: NVIDIA RTX 4060, 8 GB VRAM (sm_89), i7-13700H, 16 GB RAM. Model: black-forest-labs/flung-8b
 (in `models/flung-8b/`: `hf download black-forest-labs/flung-8b --local-dir models/flung-8b`).

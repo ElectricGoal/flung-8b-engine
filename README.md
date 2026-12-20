@@ -1,8 +1,8 @@
-# flung_infer_engine
+# flung-8b-engine
 
 A small C++/CUDA inference engine for [FLUNG 8B](https://huggingface.co/black-forest-labs/flung-8b), a semi-autoregressive flow language model. It shrinks the 18 GB bf16 checkpoint to a 4.46 GB engine file and runs it on a laptop with an NVIDIA RTX 4060 (8 GB VRAM) and 16 GB of RAM. There is no PyTorch at inference; Python is only used for the offline converter and the tokenizer front end.
 
-Project site (visual explainer): <https://electricgoal.github.io/flung_infer_engine/>
+Project site (visual explainer): <https://electricgoal.github.io/flung-8b-engine/>
 
 Ready-to-use engine files (no conversion needed): <https://huggingface.co/ElectricGoal/flung-8b-engine>, see [Quick start](#quick-start).
 
@@ -181,7 +181,7 @@ python tools/convert.py models/flung-8b out/flung8b_svdq.eng --svdq golden/quant
 - **fp8 KV cache** (optional) to stretch context, since the KV cache is what limits it on 8 GB.
 - **CUDA graphs** for the forward pass, and a sampler on the GPU (Philox noise, SDE backtrack, sparse top-p clean estimate with dense fallback).
 
-Details and diagrams are on the [project site](https://electricgoal.github.io/flung_infer_engine/); design notes are in [PLAN.md](PLAN.md), [SAMPLER_NOTES.md](SAMPLER_NOTES.md) and [ORBITQUANT.md](ORBITQUANT.md).
+Details and diagrams are on the [project site](https://electricgoal.github.io/flung-8b-engine/); design notes are in [PLAN.md](PLAN.md), [SAMPLER_NOTES.md](SAMPLER_NOTES.md) and [ORBITQUANT.md](ORBITQUANT.md).
 
 ## Repository layout
 
