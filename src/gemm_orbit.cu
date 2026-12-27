@@ -31,16 +31,6 @@ __device__ __forceinline__ void imma_acc(int (&c)[4], const uint4& a, uint32_t b
       : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b0), "r"(b1));
 }
 
-__device__ __forceinline__ float block_sum(float v, float* red) {
-  for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
-  __syncthreads();
-  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
-  __syncthreads();
-  float t = 0.f;
-  for (int i = 0; i < PT / 32; i++) t += red[i];
-  return t;
-}
-
 struct SrcHalf {  // x [128][K] fp16
   const half* x;
   int K;
@@ -60,16 +50,6 @@ struct SrcLnMod {  // (1 + scale) * LN(h) + shift, as ln_mod(); stats from resid
 
 // One block per row: gather by perm (nullptr: already in permuted order) with the signs into shared memory, Hadamard per block of
 // 2^hlog in place, then int4 codes j = floor(x' / sx) in the m16n8k64 A-fragment order of gemm_a4.cu, and X[r] = {sx, cx}.
-__device__ __forceinline__ float block_max(float v, float* red) {
-  for (int o = 16; o; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, o));
-  __syncthreads();
-  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
-  __syncthreads();
-  float t = 0.f;
-  for (int i = 0; i < PT / 32; i++) t = fmaxf(t, red[i]);
-  return t;
-}
-
 constexpr int R2 = 38;  // second-round gather: K <= 38 * 256 = 9728
 
 // int codes of the transformed row s (values 1/hs too large) with token scale sx, in the A-fragment order of the GEMM below
@@ -164,27 +144,6 @@ __global__ void __launch_bounds__(PT) orbit_prep_kernel(Src src, const int* __re
 // The same transform with the butterflies in registers (same pairs, same order, so the same values): warp w takes the
 // Hadamard blocks w, w + 8, ..., lane l holds E = h / 32 consecutive values of a block; strides below E in registers, the
 // rest by warp shuffles. No barrier per stage. Shared memory only for the second round's gather and for packing.
-template <int E>
-__device__ __forceinline__ void fwht_reg(float (&v)[E], int lane) {
-#pragma unroll
-  for (int st = 1; st < E; st <<= 1)
-#pragma unroll
-    for (int i = 0; i < E; i++)
-      if (!(i & st)) {
-        const float x = v[i], y = v[i + st];
-        v[i] = x + y, v[i + st] = x - y;
-      }
-#pragma unroll
-  for (int m = 1; m < 32; m <<= 1) {
-    const bool hi = lane & m;
-#pragma unroll
-    for (int i = 0; i < E; i++) {
-      const float o = __shfl_xor_sync(0xffffffffu, v[i], m);
-      v[i] = hi ? o - v[i] : v[i] + o;
-    }
-  }
-}
-
 template <int AB, int E, class Src>
 __global__ void __launch_bounds__(PT) orbit_prep_reg_kernel(Src src, const int* __restrict__ perm, const float* __restrict__ sign,
                                                            const int* __restrict__ perm2, const float* __restrict__ sign2, int K,

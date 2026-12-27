@@ -221,6 +221,73 @@ class OrbitLnGlu : public SplitGemm {
   int layer_, which_;
 };
 
+inline QkvOut qkv_out(const Tensor& q, const Tensor& rope, const Tensor& kc, const Tensor& vc, int layer, int cap, const float* qn, const float* kn,
+                      int kv_mode, const FwdParams* p) {
+  const size_t off = kv_mode == KV_INT4 ? 0 : layer * kv_layer_bytes(cap, kv_mode);  // KV_INT4: kc and vc are the current block's buffers
+  return {qn, kn, rope.as<const float2>(), q.as<half>(), kc.as<uint8_t>() + off, vc.as<uint8_t>() + off, kv_mode == KV_INT4 ? BLK : cap, kv_mode, p};
+}
+
+// SoloQ linears (gemm_soloq.cu) do the ops around them as well. LnMod + linear + QkvPost
+class SoloqQkv : public SplitGemm {
+ public:
+  SoloqQkv(Runtime& r, const QLinear& w, std::string out, int layer, int cap, const float* qn, const float* kn, int kv_mode)
+      : SplitGemm(r, "SoloqQkv", w, 1, ""), out_(std::move(out)), layer_(layer), cap_(cap), qn_(qn), kn_(kn), kv_mode_(kv_mode) {}
+  Tensor& operator()(const Tensor& h, const Tensor& rope, Tensor& kc, Tensor& vc) {
+    Tensor& q = rt_.buf(out_, sizeof(half) * BLK * D);
+    soloq_qkv(h.as<const float>(), layer_, w_, ob(), qkv_out(q, rope, kc, vc, layer_, cap_, qn_, kn_, kv_mode_, params()), stream());
+    done({&h, &rope}, {&q, &kc, &vc});
+    return q;
+  }
+
+ private:
+  std::string out_;
+  int layer_, cap_;
+  const float *qn_, *kn_;
+  int kv_mode_;
+};
+
+// LnMod + linear + Swiglu -> u [128][N/2] fp16 (gate and up columns paired by the converter)
+class SoloqGlu : public SplitGemm {
+ public:
+  SoloqGlu(Runtime& r, const QLinear& w, std::string out, int layer) : SplitGemm(r, "SoloqGlu", w, 1, ""), out_(std::move(out)), layer_(layer) {}
+  Tensor& operator()(const Tensor& h) {
+    Tensor& u = rt_.buf(out_, sizeof(half) * BLK * (w_.N / 2));
+    soloq_glu(h.as<const float>(), params(), layer_, w_, ob(), u.as<half>(), stream());
+    done({&h}, {&u});
+    return u;
+  }
+
+ private:
+  std::string out_;
+  int layer_;
+};
+
+// linear + Residual
+class SoloqRes : public SplitGemm {
+ public:
+  SoloqRes(Runtime& r, const QLinear& w, int layer, int which) : SplitGemm(r, "SoloqRes", w, 1, ""), row_(6 * layer + 3 * which + 2) {}
+  void operator()(const Tensor& x, Tensor& h) {
+    soloq_res(x.as<const half>(), w_, ob(), h.as<float>(), params(), row_, stream());
+    done({&x, &h}, {&h});
+  }
+
+ private:
+  int row_;
+};
+
+// FinalLn + SoloQ output head: logits and chunk keys as HeadW8A8
+class SoloqHead : public SplitGemm {
+ public:
+  SoloqHead(Runtime& r, const QLinear& w, const float* bias) : SplitGemm(r, "SoloqHead", w, 1, ""), bias_(bias) {}
+  void operator()(const Tensor& h, Tensor& logits, Tensor& ckey) {
+    soloq_head(h.as<const float>(), w_, ob(), bias_, logits.as<float>(), ckey.as<unsigned long long>(), stream());
+    done({&h}, {&logits, &ckey});
+  }
+
+ private:
+  const float* bias_;
+};
+
 // W8A8 output head; also writes each row's max key per vocab chunk, which CleanEstimate reads
 class HeadW8A8 : public FlungOp {
  public:
@@ -301,13 +368,11 @@ class FinalLn : public FlungOp {
 // QK-norm + RoPE; writes this block's K/V rows into layer `layer` of the cache, returns Q.
 class QkvPost : public FlungOp {
  public:
-  QkvPost(Runtime& r, std::string out, int layer, int cap, const float* qn, const float* kn, int fp8)
-      : FlungOp(r, "QkvPost"), out_(std::move(out)), layer_(layer), cap_(cap), qn_(qn), kn_(kn), fp8_(fp8) {}
+  QkvPost(Runtime& r, std::string out, int layer, int cap, const float* qn, const float* kn, int kv_mode)
+      : FlungOp(r, "QkvPost"), out_(std::move(out)), layer_(layer), cap_(cap), qn_(qn), kn_(kn), kv_mode_(kv_mode) {}
   Tensor& operator()(const Tensor& c, const Tensor& rope, Tensor& kc, Tensor& vc) {
     Tensor& q = rt_.buf(out_, sizeof(half) * BLK * D);
-    const size_t off = layer_ * kv_layer_bytes(cap_, fp8_ != 0);
-    qkv_post(c.as<const float>(), c.parts, qn_, kn_, rope.as<const float2>(), q.as<half>(), kc.as<uint8_t>() + off,
-             vc.as<uint8_t>() + off, cap_, fp8_, params(), stream());
+    qkv_post(c.as<const float>(), c.parts, qkv_out(q, rope, kc, vc, layer_, cap_, qn_, kn_, kv_mode_, params()), stream());
     done({&c, &rope}, {&q, &kc, &vc});
     return q;
   }
@@ -316,26 +381,39 @@ class QkvPost : public FlungOp {
   std::string out_;
   int layer_, cap_;
   const float *qn_, *kn_;
-  int fp8_;  // 0 fp16 KV, 1 e4m3 with per-row scales, 2 e4m3 unscaled
+  int kv_mode_;
 };
 
 class Attention : public FlungOp {
  public:
-  Attention(Runtime& r, std::string out, int layer, int cap, bool fp8)
-      : FlungOp(r, "Attention"), out_(std::move(out)), layer_(layer), cap_(cap), fp8_(fp8) {}
-  Tensor& operator()(const Tensor& q, const Tensor& kc, const Tensor& vc) {
+  Attention(Runtime& r, std::string out, int layer, int cap, int kv_mode)
+      : FlungOp(r, "Attention"), out_(std::move(out)), layer_(layer), cap_(cap), kv_mode_(kv_mode) {}
+  Tensor& operator()(const Tensor& q, const Tensor& kc, const Tensor& vc, const Tensor& ka, const Tensor& va) {
     Tensor& o = rt_.buf(out_, sizeof(half) * BLK * D);
-    const size_t off = layer_ * kv_layer_bytes(cap_, fp8_);
-    attention(q.as<const half>(), kc.as<const uint8_t>() + off, vc.as<const uint8_t>() + off, o.as<half>(), cap_,
-              fp8_, params(), stream());
+    const size_t off = layer_ * kv_layer_bytes(cap_, kv_mode_);
+    attention(q.as<const half>(), kc.as<const uint8_t>() + off, vc.as<const uint8_t>() + off, ka.as<const half>(),
+              va.as<const half>(), o.as<half>(), cap_, kv_mode_, params(), stream());
     done({&q, &kc, &vc}, {&o});
     return o;
   }
 
  private:
   std::string out_;
+  int layer_, cap_, kv_mode_;
+};
+
+// Clean pass, int4 cache: quantizes the current block's K and V into layer `layer` of the cache
+class KvCommit : public FlungOp {
+ public:
+  KvCommit(Runtime& r, int layer, int cap) : FlungOp(r, "KvCommit"), layer_(layer), cap_(cap) {}
+  void operator()(const Tensor& ka, const Tensor& va, Tensor& kc, Tensor& vc) {
+    const size_t off = layer_ * kv_layer_bytes(cap_, KV_INT4);
+    kv4_commit(ka.as<const half>(), va.as<const half>(), kc.as<uint8_t>() + off, vc.as<uint8_t>() + off, cap_, params(), stream());
+    done({&ka, &va}, {&kc, &vc});
+  }
+
+ private:
   int layer_, cap_;
-  bool fp8_;
 };
 
 class Swiglu : public FlungOp {
@@ -355,14 +433,14 @@ class Swiglu : public FlungOp {
 // xin = [embed(ids) | 0] for a clean (prefill / commit) pass
 class CleanEmbed : public FlungOp {
  public:
-  CleanEmbed(Runtime& r, const half* embed) : FlungOp(r, "CleanEmbed"), embed_(embed) {}
+  CleanEmbed(Runtime& r, const Embed& embed) : FlungOp(r, "CleanEmbed"), embed_(embed) {}
   void operator()(const Tensor& ids, Tensor& xin) {
     clean_embed(ids.as<const int>(), embed_, xin.as<half>(), params(), stream());
     done({&ids}, {&xin});
   }
 
  private:
-  const half* embed_;
+  Embed embed_;
 };
 
 // z [128, D] fp32 ~ N(0, 1), counter-based on (seed, draw)
@@ -397,7 +475,7 @@ class Arrival : public FlungOp {
 // Nucleus over the head logits -> argmax ids and the self-conditioning hint x0 = E^T p
 class CleanEstimate : public FlungOp {
  public:
-  CleanEstimate(Runtime& r, const float* bias, int vocab, int cap, const half* embed)
+  CleanEstimate(Runtime& r, const float* bias, int vocab, int cap, const Embed& embed)
       : FlungOp(r, "CleanEstimate"), bias_(bias), vocab_(vocab), cap_(cap), embed_(embed) {}
   void operator()(const Tensor& logits, const Tensor& ckey, float temperature, float top_p, Tensor& argmax,
                   Tensor& kidx, Tensor& kw, Tensor& kcnt, Tensor& x0) {
@@ -410,7 +488,7 @@ class CleanEstimate : public FlungOp {
  private:
   const float* bias_;
   int vocab_, cap_;
-  const half* embed_;
+  Embed embed_;
 };
 
 }  // namespace flung

@@ -40,10 +40,15 @@ struct QLinear {
   const float* sign2 = nullptr;
   int hlog = 0;                 // Hadamard block = 2^hlog
   float step = 0.f;             // activation grid step in units of the token's rms; 0: absmax per token
+  // SoloQ linears (gemm_soloq.cu): abits 4 or 8, sign and hlog as above, one scale per weight row
+  bool soloq = false;
+  const float* sw = nullptr;    // [N]
+  const float* off = nullptr;   // [N] added to the output, for an input that the modulation has centred; may be null
+  bool stride = false;          // strided instead of consecutive input channels in each Hadamard block
 };
 
 struct OrbitScratch {
-  uint32_t* a;  // abits 4: [K/64][8][32][4] int4, abits 8: [K/64][8][2][32][4] int8 activations in mma fragment order
+  uint32_t* a;  // abits 4: [K/64][8][32][4] int4, abits 8: [K/64][8][2][32][4] int8, in mma fragment order
   float2* x;    // [128] {sx, cx}
 };
 
@@ -55,6 +60,19 @@ struct A4Scratch {
   half2* vx;    // [8][8][32][4] V x, fragment order
 };
 
+// Embedding rows [V][D]: fp16, or int8 with one scale per row (f16 == nullptr).
+struct Embed {
+  const half* f16 = nullptr;
+  const int8_t* i8 = nullptr;
+  const float* s = nullptr;
+#ifdef __CUDACC__
+  __device__ __forceinline__ float at(int id, int c) const {
+    const size_t i = static_cast<size_t>(id) * D + c;
+    return f16 ? __half2float(f16[i]) : i8[i] * s[id];
+  }
+#endif
+};
+
 // Per-forward parameters read by kernels from device memory, so one captured graph serves every step.
 struct FwdParams {
   int n;            // valid tokens in this block (<= 128); rows >= n are padding
@@ -64,10 +82,26 @@ struct FwdParams {
   const half* mod;  // [L, 6, D] modulation rows for this step
 };
 
-// KV cache per layer: [NH][cap][64] fp16, or e4m3 followed by int8 exponents [NH][cap]: one power-of-two scale per
-// (head, token) row of K and of V, chosen so the row's absmax lands in (224, 448].
-inline size_t kv_layer_bytes(int cap, bool fp8) {
-  return static_cast<size_t>(NH) * cap * (fp8 ? HD + 1 : 2 * HD);
+// Where the qkv projection goes after QK-norm and RoPE (qkv.cuh)
+struct QkvOut {
+  const float *qn, *kn;
+  const float2* rope;
+  half* Q;
+  void *Kc, *Vc;
+  int cap, kv_mode;
+  const FwdParams* p;
+};
+
+// KV cache per layer. KV_FP16: [NH][cap][64]. KV_FP8: e4m3 followed by int8 exponents [NH][cap]: one power-of-two scale per
+// (head, token) row of K and of V, chosen so the row's absmax lands in (224, 448] (KV_FP8_UNSCALED: exponent 0, for A/B runs).
+// KV_INT4 (SoloQ): committed tokens only, one record per head and 128-token block, a token's row at its RoPE position:
+// 4-bit codes [128][64], then 128 fp16: K 64 scales and 64 minima (one pair per channel), V one scale per token. The block being
+// denoised stays fp16, in one buffer shared by all layers.
+enum KvMode { KV_FP16, KV_FP8, KV_FP8_UNSCALED, KV_INT4 };
+constexpr int KV4_REC = BLK * HD / 2 + 256;
+inline size_t kv_layer_bytes(int cap, int mode) {
+  if (mode == KV_INT4) return static_cast<size_t>(NH) * (cap / BLK) * KV4_REC;
+  return static_cast<size_t>(NH) * cap * (mode == KV_FP16 ? 2 * HD : HD + 1);
 }
 
 // gemm.cu: C[split][128][N] (fp32) = A[128][K] (fp16) * W^T, K range split in `splits` parts.
@@ -95,5 +129,12 @@ void orbit_linear_ln(const float* h, const float2* stats, const FwdParams* p, in
                      const OrbitScratch& b, float* C, int splits, cudaStream_t st);
 void orbit_linear_ln_glu(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
                          const OrbitScratch& b, half* u, cudaStream_t st);
+// gemm_soloq.cu (SoloQ, W4A8 or W4A4): rotates and quantizes x itself. _res: h += gate (row of the modulation) * W x.
+// _qkv, _glu: x = LN(h) + modulation; _qkv ends in Q and the KV cache, _glu in u [128][N/2] = SwiGLU (columns paired by the
+// converter). _head: x = LN(h), logits and chunk keys as head_a8.
+void soloq_res(const half* x, const QLinear& W, const OrbitScratch& b, float* h, const FwdParams* p, int row, cudaStream_t st);
+void soloq_qkv(const float* h, int layer, const QLinear& W, const OrbitScratch& b, const QkvOut& o, cudaStream_t st);
+void soloq_glu(const float* h, const FwdParams* p, int layer, const QLinear& W, const OrbitScratch& b, half* u, cudaStream_t st);
+void soloq_head(const float* h, const QLinear& W, const OrbitScratch& b, const float* bias, float* C, unsigned long long* ckey, cudaStream_t st);
 void gemm_a4_ln_glu(const float* h, const float2* stats, const FwdParams* p, int layer, int which, const QLinear& W,
                     const A4Scratch& b, half* u, cudaStream_t st);

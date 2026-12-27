@@ -63,6 +63,15 @@ QLinear Weights::linear(const std::string& name) {
   QLinear q;
   q.N = static_cast<int>(m["N"].i()), q.K = static_cast<int>(m["K"].i()), q.bits = static_cast<int>(m["bits"].i());
   q.w = as<uint8_t>(name + ".qweight");
+  if (m.has("soloq")) {
+    const Json& o = m["soloq"];
+    q.soloq = true, q.abits = static_cast<int>(m["abits"].i());
+    if (q.abits != 4 && q.abits != 8) throw std::runtime_error(name + ": SoloQ linears need 4- or 8-bit activations");
+    q.sw = as<float>(name + ".sw"), q.sign = as<float>(o["sign"].str);
+    if (o.has("off")) q.off = as<float>(name + ".off");
+    q.hlog = static_cast<int>(o["hlog"].i()), q.stride = o.has("stride");
+    return q;
+  }
   if (m.has("orbit")) {
     const Json& o = m["orbit"];
     q.orbit = true, q.abits = static_cast<int>(m["abits"].i());

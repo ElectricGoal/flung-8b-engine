@@ -99,6 +99,7 @@ python tools/flung "..." --steps 32               # faster
 | `--max-new N` | 2048 | Maximum new tokens. |
 | `--ctx N` | 4096 | Context length to allocate. |
 | `--kv-fp8` | off | fp8 KV cache: halves KV memory, so ~10.2k context instead of ~5.1k (GPTQ: ~9.6k instead of ~4.7k, SVDQ: ~6.9k instead of ~3.4k). |
+| `--kv-int4` | off | int4 KV cache for finished blocks: a quarter of the KV memory. |
 | `--no-a8` (alias `--a16`) | int8 on | fp16 activations instead of int8, in the output head and the GPTQ trunk. The Orbit and SVDQ trunks always run int4. `--a8` is accepted and does nothing. |
 | `--acc32` | fp16 accumulate | fp32 accumulation in the GEMMs (slower). |
 
@@ -112,6 +113,8 @@ build/flung_engine out/flung8b.eng [--steps 64|32] [--seed N] [--max-new N] [--c
 **Remote build.** If the GPU box is a different machine, `FLUNG_HOST=user@host ./sync.sh 'ninja -C build'` rsyncs the repo (without models, golden, eval, venvs) and runs the command there. `FLUNG_REMOTE_PATH` optionally sets the remote `PATH`.
 
 ## Weight versions
+
+A fifth set, SoloQ (`flung8b_soloq.eng`, 3.62 GB), takes less time per forward and less VRAM than Orbit and adds a 4-bit KV cache (`--kv-int4`). It is fitted on replies the engine writes itself, and its exam scores are not higher. Numbers and limits: [SOLOQ.md](SOLOQ.md).
 
 Four sets of 4-bit weights for the same model. Orbit (the default) takes the least time per forward and the least VRAM, needs no calibration data, and over all 764 problems scores the same as GPTQ v1. It also recalls facts from further back in a long prompt than GPTQ v1 and SVDQ ([table](RESULTS.md#recall-in-long-prompts)). **GPTQ v1** stays closest to the original model step by step (same token 95.3% of the time, against 93.0% for Orbit). SVDQ was the default before Orbit. Orbit was not run on the L4.
 
@@ -157,6 +160,11 @@ python tools/convert.py models/flung-8b out/flung8b_gptq_v2.eng --gptq golden/qu
 # SVDQ (6 GB download)
 hf download ElectricGoal/flung-8b-engine --include "svdq/*" --local-dir golden/quant
 python tools/convert.py models/flung-8b out/flung8b_svdq.eng --svdq golden/quant/svdq
+
+# SoloQ (arXiv 2610.07121), nothing to download: calibrated on replies that the engine writes itself, about 15 minutes on the RTX 4060
+python ref/soloq_run.py collect --model models/flung-8b --engine out/flung8b.eng --data out/soloq_calib.pt
+python ref/soloq_run.py quantize --model models/flung-8b --data out/soloq_calib.pt --out out/soloq
+python tools/convert.py models/flung-8b out/flung8b_soloq.eng --soloq out/soloq --embed-int8   # --soloq-w8 5: closer to bf16, larger and slower
 ```
 
 ## Where the files are
@@ -192,7 +200,7 @@ Details and diagrams are on the [project site](https://electricgoal.github.io/fl
 | `tools/` | `convert.py` (checkpoint -> engine file), `orbit.py` (Orbit's rotation and grids), `check_convert.py`, `flung` (chat CLI) |
 | `tests/` | GEMM unit test, kernel parity, golden replay, benchmarks and profiling helpers |
 | `eval/` | GSM8K / HumanEval / MBPP / SVAMP harness and recorded results, see [eval/README.md](eval/README.md) |
-| `ref/` | Python bf16 reference, quantization study, the GPTQ v2 / SVDQ quantizer (`svdq.py`, `svdq_run.py`) and recipe generators |
+| `ref/` | Python bf16 reference, quantization study, the GPTQ v2 / SVDQ quantizer (`svdq.py`, `svdq_run.py`), the SoloQ quantizer (`soloq_run.py`) and recipe generators |
 | `golden/` | Manifests of the recorded bf16 reference runs, and quantization data (the tensor dumps are not in git, see [Where the files are](#where-the-files-are)) |
 | `recipes/` | Mixed-precision recipes |
 | Project site | Moved to the [electricgoal.github.io](https://github.com/ElectricGoal/electricgoal.github.io) repo, folder `public/flung-8b-engine/` |
@@ -215,6 +223,8 @@ Split-K autotuning reorders the fp32 sums, so it is off by default to keep outpu
 python tests/make_gemm_case.py out/g4.bin 3584 3584 4 && build/test_gemm out/g4.bin 4 1   # GEMM unit test
 python tests/make_gemm_case.py out/a4.bin 3584 3584 4 128 && build/test_gemm_a4 out/a4.bin 1  # same for SVDQ's int4 GEMM
 python tests/make_orbit_case.py out/o.bin 3584 9600 4 1 2 && build/test_orbit out/o.bin 2     # same for Orbit's GEMM
+python tests/make_soloq_case.py out/s.bin res 9600 && build/test_soloq out/s.bin          # same for SoloQ's kernels (res, head, glu, qkv, glu4, gluw8, ...)
+python tests/make_kv4_case.py out/k.bin 40 3 128 && build/test_kv4 out/k.bin              # int4 KV cache against attention in fp64
 python tools/orbit.py                                                                     # Orbit's rotation and grids, self-test
 FLUNG_DUMP=out/dump.bin build/flung_engine out/flung8b_gptq.eng --max-new 1 < ids.txt     # per-layer dump
 python tests/parity_layers.py models/flung-8b out/flung8b_gptq.eng out/dump.bin "$(cat ids.txt)" # parity vs fp32 CPU reference (GPTQ and RTN files)

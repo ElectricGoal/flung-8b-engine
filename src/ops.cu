@@ -1,8 +1,7 @@
 // Fused elementwise / normalization kernels around the GEMMs. Residual stream h is fp32 [128, D].
-#include <cuda_fp8.h>
-
 #include "common.h"
 #include "ops.h"
+#include "qkv.cuh"
 
 namespace {
 
@@ -204,53 +203,23 @@ __global__ void __launch_bounds__(GROUP)
   }
 }
 
-// One warp per (token, head, q|k|v): QK-RMSNorm (scale), RoPE on (2i, 2i+1) pairs; write Q [h][tok][64], K/V cache.
-__global__ void qkv_post_kernel(const float* __restrict__ C, int splits, const float* __restrict__ qn,
-                                const float* __restrict__ kn, const float2* __restrict__ rope, half* __restrict__ Q,
-                                void* __restrict__ Kc, void* __restrict__ Vc, int cap, int fp8,
-                                const FwdParams* __restrict__ p) {
+// One warp per (token, head, q|k|v)
+__global__ void qkv_post_kernel(const float* __restrict__ C, int splits, QkvOut o) {
   const int gw = (blockIdx.x * blockDim.x + threadIdx.x) >> 5, lane = threadIdx.x & 31;
   if (gw >= BLK * NH * 3) return;
   const int tok = gw / (NH * 3), rem = gw % (NH * 3), which = rem / NH, h = rem % NH;
-  if (which > 0 && tok >= p->n) return;
   const size_t stride = static_cast<size_t>(BLK) * 3 * D;
   const size_t base = static_cast<size_t>(tok) * 3 * D + which * D + h * HD + 2 * lane;
-  float x0 = sum_splits(C, splits, stride, base), x1 = sum_splits(C, splits, stride, base + 1);
-  if (which < 2) {
-    float ss = x0 * x0 + x1 * x1;
-    for (int o = 16; o; o >>= 1) ss += __shfl_xor_sync(0xffffffffu, ss, o);
-    const float r = rsqrtf(ss / HD + 1e-6f);
-    const float* sc = which == 0 ? qn : kn;
-    x0 *= r * sc[2 * lane];
-    x1 *= r * sc[2 * lane + 1];
-    const float2 cs = rope[static_cast<size_t>(p->pos0 + tok) * (HD / 2) + lane];  // (cos, sin)
-    const float y0 = cs.x * x0 - cs.y * x1, y1 = cs.y * x0 + cs.x * x1;
-    x0 = y0, x1 = y1;
-  }
-  const half2 v = __floats2half2_rn(x0, x1);
-  if (which == 0) {
-    *reinterpret_cast<half2*>(Q + (static_cast<size_t>(h) * BLK + tok) * HD + 2 * lane) = v;
-  } else {
-    const size_t idx = (static_cast<size_t>(h) * cap + p->past + tok) * HD + 2 * lane;
-    void* cache = which == 1 ? Kc : Vc;
-    if (fp8) {  // fp8 = 1: per-row power-of-two scale (2: unscaled, e = 0): amax * 2^-e in (224, 448]
-      float amax = fmaxf(fabsf(x0), fabsf(x1));
-      for (int o = 16; o; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
-      const int e = fp8 == 2 || amax == 0.f ? 0 : max(-24, min(7, static_cast<int>(ceilf(log2f(amax / 448.f)))));
-      reinterpret_cast<__nv_fp8x2_storage_t*>(cache)[idx / 2] =
-          __nv_cvt_float2_to_fp8x2(make_float2(ldexpf(x0, -e), ldexpf(x1, -e)), __NV_SATFINITE, __NV_E4M3);
-      if (lane == 0) (static_cast<int8_t*>(cache) + static_cast<size_t>(NH) * cap * HD)[static_cast<size_t>(h) * cap + p->past + tok] = e;
-    } else
-      *reinterpret_cast<half2*>(static_cast<half*>(cache) + idx) = v;
-  }
+  float2 x[1] = {make_float2(sum_splits(C, splits, stride, base), sum_splits(C, splits, stride, base + 1))};
+  qkv_row<32>(o, which, h, tok, x, lane);
 }
 
 // Clean pass input: x = hint = E'[id] (E' = normalize(E) * 1.2); padding rows zero.
-__global__ void clean_embed_kernel(const int* __restrict__ ids, const half* __restrict__ E, half* __restrict__ xin,
+__global__ void clean_embed_kernel(const int* __restrict__ ids, Embed E, half* __restrict__ xin,
                                    const FwdParams* __restrict__ p) {
   const int r = blockIdx.x;
   for (int c = threadIdx.x; c < D; c += blockDim.x) {
-    const half v = r < p->n ? E[static_cast<size_t>(ids[r]) * D + c] : __float2half(0.f);
+    const half v = __float2half(r < p->n ? E.at(ids[r], c) : 0.f);
     xin[static_cast<size_t>(r) * 2 * D + c] = v;
     xin[static_cast<size_t>(r) * 2 * D + D + c] = v;
   }
@@ -278,10 +247,9 @@ void swiglu(const float* C, int splits, half* u, cudaStream_t st) {
 void swiglu_quant(const float* C, int splits, int8_t* a, float* sa, int* ag, cudaStream_t st) {
   swiglu_quant_kernel<<<dim3(FF / GROUP, BLK), GROUP, 0, st>>>(C, splits, a, sa, ag);
 }
-void qkv_post(const float* C, int splits, const float* qn, const float* kn, const float2* rope, half* Q, void* Kc,
-              void* Vc, int cap, int fp8, const FwdParams* p, cudaStream_t st) {
-  qkv_post_kernel<<<BLK * NH * 3 * 32 / 256, 256, 0, st>>>(C, splits, qn, kn, rope, Q, Kc, Vc, cap, fp8, p);
+void qkv_post(const float* C, int splits, const QkvOut& o, cudaStream_t st) {
+  qkv_post_kernel<<<BLK * NH * 3 * 32 / 256, 256, 0, st>>>(C, splits, o);
 }
-void clean_embed(const int* ids, const half* E, half* xin, const FwdParams* p, cudaStream_t st) {
+void clean_embed(const int* ids, const Embed& E, half* xin, const FwdParams* p, cudaStream_t st) {
   clean_embed_kernel<<<BLK, 256, 0, st>>>(ids, E, xin, p);
 }
