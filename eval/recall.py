@@ -64,7 +64,7 @@ def grade(reply, want, others):
 def run(a, prompts, ctx, max_new):
     """One engine process for all prompts; yields (reply text, stats)."""
     cmd = [a.bin, a.engine, "--steps", "64", "--seed", "1973", "--max-new", str(max_new),
-           "--ctx", str(ctx), "--end-id", str(END_ID)] + ["--kv-fp8"] * a.kv_fp8 + ["--no-a8"] * a.no_a8
+           "--ctx", str(ctx), "--end-id", str(END_ID)] + ["--kv-fp8"] * a.kv_fp8 + ["--kv-int4"] * a.kv_int4 + ["--no-a8"] * a.no_a8
     with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         p = subprocess.run(cmd, input="".join(" ".join(map(str, i)) + "\n" for i in prompts), capture_output=True,
@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--bin", default=str(ROOT / "build" / "flung_engine"))
     ap.add_argument("--places", default=",".join(PLACES))
     ap.add_argument("--kv-fp8", action="store_true")
+    ap.add_argument("--kv-int4", action="store_true")
     ap.add_argument("--no-a8", action="store_true")
     ap.add_argument("--sizes", default="2000,3000,4000,5000,6000,8000", help="prompt tokens (0 = no filler, GSM8K only)")
     ap.add_argument("--trials", type=int, default=20)

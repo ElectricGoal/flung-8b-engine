@@ -21,6 +21,12 @@ def block_size(d: int) -> int:
     return d & -d
 
 
+def stride_perm(d: int) -> torch.Tensor:
+    """Input channel of each rotated position: a Hadamard block takes every (d / h)-th channel. Needs no table at run time."""
+    h = block_size(d)
+    return torch.arange(d).view(h, d // h).T.reshape(-1)
+
+
 @lru_cache(maxsize=None)
 def rpbh(d: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     """(perm int64 [d], sign fp32 [d] of +-1), drawn once per dimension; the engine file stores both."""

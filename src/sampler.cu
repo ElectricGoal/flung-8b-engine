@@ -285,7 +285,7 @@ __global__ void __launch_bounds__(NT) nucleus_kernel(const float* __restrict__ l
 }
 
 // x0[r] = sum_k w_k E'[idx_k]; rows whose nucleus overflowed the list scan the whole vocabulary (dense fallback)
-__global__ void x0_kernel(const half* __restrict__ E, const int* __restrict__ kidx, const float* __restrict__ kw,
+__global__ void x0_kernel(Embed E, const int* __restrict__ kidx, const float* __restrict__ kw,
                           const int* __restrict__ kcnt, int cap, const float* __restrict__ logits,
                           const float* __restrict__ bias, int V, float invT, float top_p, float* __restrict__ x0) {
   const int r = blockIdx.y, c = blockIdx.x * blockDim.x + threadIdx.x;
@@ -295,14 +295,14 @@ __global__ void x0_kernel(const half* __restrict__ E, const int* __restrict__ ki
     const float* l = logits + static_cast<size_t>(r) * V;
     for (int v = 0; v < V; v++) {
       const float d = (m.mx - (l[v] + bias[v])) * invT;
-      if (kept(m, v, d, top_p)) acc += __expf(-d) * __half2float(E[static_cast<size_t>(v) * D + c]);
+      if (kept(m, v, d, top_p)) acc += __expf(-d) * E.at(v, c);
     }
     acc /= m.zk;
   } else {
     const int n = kcnt[r];
     const int* ix = kidx + static_cast<size_t>(r) * cap;
     const float* w = kw + static_cast<size_t>(r) * cap;
-    for (int k = 0; k < n; k++) acc += w[k] * __half2float(E[static_cast<size_t>(ix[k]) * D + c]);
+    for (int k = 0; k < n; k++) acc += w[k] * E.at(ix[k], c);
   }
   x0[static_cast<size_t>(r) * D + c] = acc;
 }
@@ -323,7 +323,7 @@ void chunk_max(const float* logits, const float* bias, int V, unsigned long long
   chunk_max_kernel<<<dim3((V / CH + 7) / 8, BLK), 256, 0, st>>>(logits, bias, V, ckey);
 }
 void clean_estimate(const float* logits, const float* bias, int V, float temperature, float top_p, int* argmax,
-                    int* kidx, float* kw, int* kcnt, int cap, const half* E, float* x0, const unsigned long long* ckey,
+                    int* kidx, float* kw, int* kcnt, int cap, const Embed& E, float* x0, const unsigned long long* ckey,
                     cudaStream_t st) {
   if (V % CH || V / CH > MAXC) {
     fprintf(stderr, "clean_estimate: V=%d must be a multiple of %d and at most %d\n", V, CH, CH * MAXC);

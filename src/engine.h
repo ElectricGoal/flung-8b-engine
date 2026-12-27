@@ -27,8 +27,7 @@ struct GenResult {
 
 class Engine {
  public:
-  Engine(const std::string& path, int ctx, int steps, bool acc16 = false, bool kv_fp8 = false,
-         bool a8 = false);
+  Engine(const std::string& path, int ctx, int steps, bool acc16 = false, int kv_mode = KV_FP16, bool a8 = false);
   ~Engine();
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
@@ -42,7 +41,7 @@ class Engine {
     FILE *noise = nullptr, *force = nullptr, *steps = nullptr;
   };
   void init_forward();
-  void trunk(bool head, bool eager);
+  void trunk(bool head, bool eager, bool commit);
   void set_params(int n, int past, int pos0, const half* mod);
   void clean_pass(const int* ids_host, int n, int past, int pos0, const char* tag);
   void run_forward(bool head, const char* tag);
@@ -59,9 +58,11 @@ class Engine {
   std::vector<QLinear> qkv_, proj_, mlp0_, mlp2_;
   std::vector<const float*> qn_, kn_;
   const float *scp_bias_ = nullptr, *head_bias_ = nullptr;
-  const half *embed_ = nullptr, *mod_ = nullptr, *mod_clean_ = nullptr;
+  Embed embed_;
+  const half *mod_ = nullptr, *mod_clean_ = nullptr;
   std::vector<double> sched_;  // [steps][t, s, t_next, a, std]
-  bool kv_fp8_ = false, a8_ = false, kv_unscaled_ = false, head_a8_ = false, autotune_ = false;
+  int kv_mode_ = KV_FP16;
+  bool a8_ = false, head_a8_ = false, autotune_ = false;
   // bit per trunk op (qkv 1, proj 2, mlp0 4, mlp2 8) that runs W4A8; env FLUNG_A8_MASK.
   // Per-group (128) int8 activation quantization isolates SwiGLU outliers so all 4 trunk ops run W4A8 by default.
   int a8_mask_ = 15;

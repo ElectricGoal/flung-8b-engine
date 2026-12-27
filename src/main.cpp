@@ -1,7 +1,7 @@
 // flung_engine ENGINE_FILE [--steps 64] [--stable-stop 4] [--temperature 0.3] [--top-p 0.9] [--seed 1973]
 //              [--max-new 2048] [--ctx 4096] [--end-id 151645] [--noise FILE] [--force FILE] [--step-dump FILE]
 //              [--acc32]  (GEMMs accumulate in fp32; default fp16 per 64-k tile, ~1.3x faster, parity-neutral)
-//              [--kv-fp8] (e4m3 KV cache: half the memory)
+//              [--kv-fp8] (e4m3 KV cache: half the memory)  [--kv-int4] (4-bit KV of committed blocks: a quarter)
 //              [--no-a8|--a16] (fp16 instead of int8 activations in the head and a GPTQ trunk; an SVDQ trunk
 //              always runs int4. --a8 is accepted as a no-op)
 // Reads one prompt per stdin line as space/comma separated token ids; writes one JSON line per prompt.
@@ -19,12 +19,14 @@ int main(int argc, char** argv) {
   }
   GenConfig cfg;
   int ctx = 4096;
-  bool acc16 = true, kv_fp8 = false, a8 = true;
+  bool acc16 = true, a8 = true;
+  int kv_mode = KV_FP16;
   for (int i = 2; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--acc16") { acc16 = true; continue; }
     if (a == "--acc32") { acc16 = false; continue; }
-    if (a == "--kv-fp8") { kv_fp8 = true; continue; }
+    if (a == "--kv-fp8") { kv_mode = KV_FP8; continue; }
+    if (a == "--kv-int4") { kv_mode = KV_INT4; continue; }
     if (a == "--a8") { a8 = true; continue; }  // default; kept for old scripts
     if (a == "--no-a8" || a == "--a16") { a8 = false; continue; }
     if (i + 1 >= argc) { fprintf(stderr, "missing value for %s\n", a.c_str()); return 2; }
@@ -48,7 +50,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   try {
-    Engine eng(argv[1], ctx, cfg.steps, acc16, kv_fp8, a8);
+    Engine eng(argv[1], ctx, cfg.steps, acc16, kv_mode, a8);
     fprintf(stderr, "loaded: weights %.0f MB, VRAM used %.0f MB, a8 %s\n", eng.weights_mb(), eng.vram_used_mb(),
             a8 ? "on" : "off");
     std::string line;

@@ -1,0 +1,22 @@
+04:33:10 == shipped files on B's binary (published: orbit 0.9300, gptq 0.953, svdq 0.934)
+REGR flung8b_orbit all 187 steps: 0.9300
+REGR flung8b all 187 steps: 0.9529
+REGR flung8b_svdq all 187 steps: 0.9342
+EXAM soloq gsm8k {1973: 178, 1974: 175, 1975: 175, 1976: 175, 1977: 175, 1978: 176, 1979: 179, 1980: 174} n per seed [200] total 87.94%
+EXAM soloq humaneval {1973: 108, 1974: 111, 1975: 111, 1976: 109, 1977: 110, 1978: 110, 1979: 110, 1980: 108} n per seed [164] total 66.84%
+04:58:43 B 8 seeds done
+EXAM soloq_w8 gsm8k {1973: 182, 1974: 178, 1975: 178, 1976: 178, 1977: 177, 1978: 177, 1979: 179, 1980: 177} n per seed [200] total 89.12%
+EXAM soloq_w8 humaneval {1973: 110, 1974: 109, 1975: 111, 1976: 104, 1977: 109, 1978: 112, 1979: 108, 1980: 108} n per seed [164] total 66.39%
+05:25:03 BW8 8 seeds done
+EXAM soloq_kvi4 gsm8k {1973: 176, 1974: 177, 1975: 178} n per seed [200] total 88.50%
+EXAM soloq_kvi4 humaneval {1973: 111, 1974: 111, 1975: 113} n per seed [164] total 68.09%
+05:39:52 B kv-int4 done
+EXAM soloq mbpp {1973: 133, 1974: 130, 1975: 134, 1976: 136, 1977: 133, 1978: 134, 1979: 137, 1980: 138} n per seed [200] total 67.19%
+EXAM soloq svamp {1973: 176, 1974: 172, 1975: 169, 1976: 173, 1977: 172, 1978: 173, 1979: 175, 1980: 174} n per seed [200] total 86.50%
+06:09:51 B mbpp svamp done
+06:09:51 == recall on new prompts (offset 100), 20 per cell
+RECALL m_orbit_fp8 4000 start=6/20 6000 middle=17/20 8000 middle=8/20 total 31
+RECALL m_soloq_fp8 4000 start=5/20 6000 middle=16/20 8000 middle=5/20 total 26
+RECALL m_soloq_kv4 4000 start=7/20 6000 middle=16/20 8000 middle=2/20 total 25
+RECALL m_w8_fp8 4000 start=5/20 6000 middle=16/20 8000 middle=6/20 total 27
+06:21:23 ALL DONE

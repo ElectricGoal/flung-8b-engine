@@ -37,6 +37,48 @@ __device__ __forceinline__ unsigned long long max_key(float x, int v) {
   return (static_cast<unsigned long long>(u) << 32) | (0xffffffffu - v);
 }
 
+// Sum and maximum of v over the threads of a block; red: shared scratch, one entry per warp.
+__device__ __forceinline__ float block_sum(float v, float* red) {
+  for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+  __syncthreads();
+  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+  __syncthreads();
+  float t = 0.f;
+  for (int i = 0; i < blockDim.x / 32; i++) t += red[i];
+  return t;
+}
+__device__ __forceinline__ float block_max(float v, float* red) {
+  for (int o = 16; o; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, o));
+  __syncthreads();
+  if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = v;
+  __syncthreads();
+  float t = 0.f;
+  for (int i = 0; i < blockDim.x / 32; i++) t = fmaxf(t, red[i]);
+  return t;
+}
+
+// Walsh-Hadamard transform of 32 E values, E consecutive ones per lane, not normalized: strides below E in registers, the rest by shuffles.
+template <int E>
+__device__ __forceinline__ void fwht_reg(float (&v)[E], int lane) {
+#pragma unroll
+  for (int st = 1; st < E; st <<= 1)
+#pragma unroll
+    for (int i = 0; i < E; i++)
+      if (!(i & st)) {
+        const float x = v[i], y = v[i + st];
+        v[i] = x + y, v[i + st] = x - y;
+      }
+#pragma unroll
+  for (int m = 1; m < 32; m <<= 1) {
+    const bool hi = lane & m;
+#pragma unroll
+    for (int i = 0; i < E; i++) {
+      const float o = __shfl_xor_sync(0xffffffffu, v[i], m);
+      v[i] = hi ? o - v[i] : v[i] + o;
+    }
+  }
+}
+
 __device__ __forceinline__ uint32_t h2u(half2 h) { return *reinterpret_cast<uint32_t*>(&h); }
 __device__ __forceinline__ half2 u2h(uint32_t u) { return *reinterpret_cast<half2*>(&u); }
 
